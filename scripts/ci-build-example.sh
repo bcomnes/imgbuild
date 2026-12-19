@@ -2,7 +2,9 @@
 # Builds a single imgbuild example image in CI and places the final .img.gz + .sha256 in dist/.
 #
 # Required env vars: CONFIG_PATH, ARTIFACT_NAME
-# Optional env vars: VAR_FILE, IMGBUILD_CACHE_DIR
+# Optional env vars: VAR_FILE, IMGBUILD_CACHE_DIR, INPUT_USERNAME, INPUT_GITHUB_KEYS,
+#                    INPUT_GIT_USER_NAME, INPUT_GIT_USER_EMAIL, INPUT_LOCKDOWN_ROOT,
+#                    INPUT_HOSTNAME, INPUT_SIZE
 set -euo pipefail
 
 : "${CONFIG_PATH:?CONFIG_PATH is required}"
@@ -34,6 +36,27 @@ args=(
 )
 if [ -n "${VAR_FILE:-}" ]; then
   args+=(-var-file "$VAR_FILE")
+fi
+if [ -n "${INPUT_USERNAME:-}" ]; then
+  args+=(-var "username=${INPUT_USERNAME}")
+fi
+if [ -n "${INPUT_GITHUB_KEYS:-}" ]; then
+  args+=(-var "github_keys=${INPUT_GITHUB_KEYS}")
+fi
+if [ -n "${INPUT_GIT_USER_NAME:-}" ]; then
+  args+=(-var "git_user_name=${INPUT_GIT_USER_NAME}")
+fi
+if [ -n "${INPUT_GIT_USER_EMAIL:-}" ]; then
+  args+=(-var "git_user_email=${INPUT_GIT_USER_EMAIL}")
+fi
+if [ -n "${INPUT_LOCKDOWN_ROOT:-}" ] && [ "${INPUT_LOCKDOWN_ROOT}" != "default" ]; then
+  args+=(-var "lockdown_root=${INPUT_LOCKDOWN_ROOT}")
+fi
+if [ -n "${INPUT_HOSTNAME:-}" ]; then
+  args+=(-var "hostname=${INPUT_HOSTNAME}")
+fi
+if [ -n "${INPUT_SIZE:-}" ]; then
+  args+=(-var "size=${INPUT_SIZE}")
 fi
 args+=("$CONFIG_PATH")
 

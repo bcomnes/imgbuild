@@ -17,6 +17,45 @@ on:
           - archlinux-x86_64
           - alpine-arm64
           - alpine-arm64-debug
+      username:
+        description: Admin username to create on the image
+        required: false
+        default: bret
+        type: string
+      github_keys:
+        description: URL to fetch SSH authorized_keys from
+        required: false
+        default: https://github.com/bcomnes.keys
+        type: string
+      git_user_name:
+        description: Git user.name for etckeeper and user config
+        required: false
+        default: Bret Comnes
+        type: string
+      git_user_email:
+        description: Git user.email for etckeeper and user config
+        required: false
+        default: bcomnes@gmail.com
+        type: string
+      lockdown_root:
+        description: Override root/default-user lockdown (default keeps each host profile setting)
+        required: false
+        default: default
+        type: choice
+        options:
+          - default
+          - "true"
+          - "false"
+      hostname:
+        description: Optional hostname override (leave blank to use host profile default)
+        required: false
+        default: ""
+        type: string
+      size:
+        description: Optional image size override, e.g. 6G (leave blank to use host profile default)
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
@@ -69,6 +108,13 @@ jobs:
           VAR_FILE: ${{ matrix.image.var_file }}
           ARTIFACT_NAME: ${{ matrix.image.artifact }}
           IMGBUILD_CACHE_DIR: ${{ github.workspace }}/.imgbuild-cache
+          INPUT_USERNAME: ${{ inputs.username }}
+          INPUT_GITHUB_KEYS: ${{ inputs.github_keys }}
+          INPUT_GIT_USER_NAME: ${{ inputs.git_user_name }}
+          INPUT_GIT_USER_EMAIL: ${{ inputs.git_user_email }}
+          INPUT_LOCKDOWN_ROOT: ${{ inputs.lockdown_root }}
+          INPUT_HOSTNAME: ${{ inputs.hostname }}
+          INPUT_SIZE: ${{ inputs.size }}
         run: ./scripts/ci-build-example.sh
 
       - name: Upload compressed image artifact
