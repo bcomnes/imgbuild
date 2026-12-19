@@ -1,0 +1,6 @@
+{
+  "hostname": "alpine-arm64",
+  "size": "2G",
+  "img_name": "alpine-arm64.img",
+  "lockdown_root": "true"
+}

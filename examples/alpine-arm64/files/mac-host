@@ -1,0 +1,14 @@
+#!/bin/sh
+# Appends the primary network interface MAC address to the hostname on first boot.
+set -eu
+set -x
+
+MAC="$(cat /sys/class/net/*/address | grep -v '^00:00:00:00:00:00$' | head -n 1 | tr ':' '-')"
+if [ -z "${MAC}" ]; then
+  exit 0
+fi
+
+EXISTING_HOST="$(cat /etc/hostname)"
+NEW_HOST="${EXISTING_HOST}-${MAC}"
+echo "${NEW_HOST}" > /etc/hostname
+hostname "${NEW_HOST}"

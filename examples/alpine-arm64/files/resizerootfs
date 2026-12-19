@@ -1,0 +1,34 @@
+#!/bin/sh
+# Expands the root partition and ext filesystem to fill the disk on first boot.
+set -eu
+set -x
+
+rootpart="$(awk '$2 == "/" && $1 ~ "^/dev/" {print $1; exit}' /proc/mounts)"
+if [ -z "${rootpart}" ]; then
+  echo "could not determine root partition" >&2
+  exit 0
+fi
+
+parent="$(lsblk -no PKNAME "${rootpart}")"
+partnum="$(lsblk -no PARTN "${rootpart}")"
+if [ -z "${parent}" ] || [ -z "${partnum}" ]; then
+  echo "could not determine parent disk or partition number for ${rootpart}" >&2
+  exit 0
+fi
+
+rootdev="/dev/${parent}"
+
+if command -v sgdisk >/dev/null 2>&1; then
+  sgdisk -e "${rootdev}" || true
+fi
+
+flock "${rootdev}" sfdisk -f "${rootdev}" -N "${partnum}" <<EOF
+,+
+EOF
+
+sleep 2
+flock "${rootdev}" partprobe "${rootdev}" || true
+sleep 2
+
+resize2fs "${rootpart}"
+exit 0

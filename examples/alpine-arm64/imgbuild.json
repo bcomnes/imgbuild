@@ -8,7 +8,9 @@
     "size": "2G",
     "img_url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/cloud/nocloud_alpine-3.21.7-aarch64-uefi-tiny-r0.qcow2",
     "img_name": "alpine-arm64.img",
-    "lockdown_root": "true"
+    "lockdown_root": "true",
+    "enable_resizerootfs": "true",
+    "enable_mac_host": "true"
   },
   "source": {
     "urls": ["${img_url}"],
@@ -27,6 +29,10 @@
     "resolv_conf": true
   },
   "provision": [
+    { "type": "file", "source": "files/resizerootfs", "destination": "/usr/sbin/resizerootfs", "mode": "0755" },
+    { "type": "file", "source": "files/resizerootfs.initd", "destination": "/etc/init.d/resizerootfs", "mode": "0755" },
+    { "type": "file", "source": "files/mac-host", "destination": "/usr/sbin/mac-host", "mode": "0755" },
+    { "type": "file", "source": "files/mac-host.initd", "destination": "/etc/init.d/mac-host", "mode": "0755" },
     {
       "type": "shell",
       "script": "bootstrap.sh",
@@ -36,7 +42,9 @@
         "GITHUB_KEYS": "${github_keys}",
         "GIT_USER_NAME": "${git_user_name}",
         "GIT_USER_EMAIL": "${git_user_email}",
-        "LOCKDOWN_ROOT": "${lockdown_root}"
+        "LOCKDOWN_ROOT": "${lockdown_root}",
+        "ENABLE_RESIZEROOTFS": "${enable_resizerootfs}",
+        "ENABLE_MAC_HOST": "${enable_mac_host}"
       }
     }
   ],

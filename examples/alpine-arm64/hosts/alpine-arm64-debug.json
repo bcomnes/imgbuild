@@ -1,0 +1,6 @@
+{
+  "hostname": "alpine-arm64-debug",
+  "size": "2G",
+  "img_name": "alpine-arm64-debug.img",
+  "lockdown_root": "false"
+}

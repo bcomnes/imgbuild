@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Resize root filesystem on first boot"
+
+depend() {
+  need localmount
+  before sshd
+}
+
+start() {
+  ebegin "Resizing root filesystem"
+  /usr/sbin/resizerootfs
+  rc-update del resizerootfs default >/dev/null 2>&1 || true
+  eend $?
+}

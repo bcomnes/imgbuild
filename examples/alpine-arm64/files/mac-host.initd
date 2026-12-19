@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+description="Set MAC-based hostname on first boot"
+
+depend() {
+  need net
+  before avahi-daemon sshd
+}
+
+start() {
+  ebegin "Setting MAC-based hostname"
+  /usr/sbin/mac-host
+  rc-update del mac-host default >/dev/null 2>&1 || true
+  eend $?
+}
