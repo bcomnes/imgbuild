@@ -1,0 +1,98 @@
+name: build-images
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which example image(s) to build
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - archlinux-arm-rpi5
+          - archlinux-arm-rpi5-debug
+          - archlinux-arm-rpi5-cm5
+          - archlinux-arm-rpi5-cm5-debug
+          - archlinux-x86_64
+          - alpine-arm64
+          - alpine-arm64-debug
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - name: archlinux-arm-rpi5
+            config: examples/archlinux-arm-rpi5/imgbuild.json
+            var_file: examples/archlinux-arm-rpi5/hosts/raspi5-aarch64.json
+            artifact: raspberry-pi5-aarch64.img
+          - name: archlinux-arm-rpi5-debug
+            config: examples/archlinux-arm-rpi5/imgbuild.json
+            var_file: examples/archlinux-arm-rpi5/hosts/raspi5-aarch64-debug.json
+            artifact: raspberry-pi5-aarch64-debug.img
+          - name: archlinux-arm-rpi5-cm5
+            config: examples/archlinux-arm-rpi5/imgbuild.json
+            var_file: examples/archlinux-arm-rpi5/hosts/raspi5-cm5.json
+            artifact: raspberry-pi5-aarch64-cm5.img
+          - name: archlinux-arm-rpi5-cm5-debug
+            config: examples/archlinux-arm-rpi5/imgbuild.json
+            var_file: examples/archlinux-arm-rpi5/hosts/raspi5-cm5-debug.json
+            artifact: raspberry-pi5-aarch64-cm5-debug.img
+          - name: archlinux-x86_64
+            config: examples/archlinux-x86_64/imgbuild.json
+            var_file: ""
+            artifact: archlinux-x86_64.img
+          - name: alpine-arm64
+            config: examples/alpine-arm64/imgbuild.json
+            var_file: examples/alpine-arm64/hosts/alpine-arm64.json
+            artifact: alpine-arm64.img
+          - name: alpine-arm64-debug
+            config: examples/alpine-arm64/imgbuild.json
+            var_file: examples/alpine-arm64/hosts/alpine-arm64-debug.json
+            artifact: alpine-arm64-debug.img
+
+    if: ${{ inputs.target == 'all' || inputs.target == matrix.image.name }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Cache downloaded base images
+        uses: actions/cache@v5
+        with:
+          path: .imgbuild-cache
+          key: ${{ runner.os }}-${{ matrix.image.name }}-imgbuild-cache
+
+      - name: Build image
+        env:
+          CONFIG_PATH: ${{ matrix.image.config }}
+          VAR_FILE: ${{ matrix.image.var_file }}
+          ARTIFACT_NAME: ${{ matrix.image.artifact }}
+          IMGBUILD_CACHE_DIR: ${{ github.workspace }}/.imgbuild-cache
+        run: ./scripts/ci-build-example.sh
+
+      - name: Upload compressed image artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.image.artifact }}.gz
+          path: dist/${{ matrix.image.artifact }}.gz
+
+      - name: Upload checksum artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.image.artifact }}.gz.sha256
+          path: dist/${{ matrix.image.artifact }}.gz.sha256
