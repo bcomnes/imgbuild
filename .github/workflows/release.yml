@@ -53,9 +53,7 @@ jobs:
 
       - name: Determine published tag
         id: tag
-        run: |
-          ver="$(sed -n 's/.*Version = "\([^"]*\)".*/\1/p' version.go)"
-          echo "tag=v${ver}" >> "$GITHUB_OUTPUT"
+        run: ./scripts/release-tag.sh
 
   upload-binaries:
     needs: release
@@ -99,19 +97,7 @@ jobs:
           TARGET_GOARCH: ${{ matrix.goarch }}
           TARGET_CGO: ${{ matrix.cgo }}
           RELEASE_TAG: ${{ needs.release.outputs.tag }}
-        run: |
-          make "$ASSET_TARGET"
-          CGO_ENABLED="$TARGET_CGO" GOOS="$TARGET_GOOS" GOARCH="$TARGET_GOARCH" go build -tags embedassets -trimpath -ldflags="-s -w" -o imgbuild .
-          if [ "$TARGET_GOOS" = "darwin" ]; then
-            codesign --entitlements entitlements.plist --force -s - ./imgbuild
-          fi
-          archive="imgbuild-${RELEASE_TAG}-${TARGET_GOOS}-${TARGET_GOARCH}.tar.gz"
-          tar -czf "$archive" imgbuild LICENSE THIRD_PARTY_LICENSES.md
-          if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "$archive" > "${archive}.sha256"
-          else
-            shasum -a 256 "$archive" > "${archive}.sha256"
-          fi
+        run: ./scripts/build-release-archive.sh
 
       - name: Upload binary archive to GitHub Release
         env:
@@ -119,6 +105,4 @@ jobs:
           RELEASE_TAG: ${{ needs.release.outputs.tag }}
           TARGET_GOOS: ${{ matrix.goos }}
           TARGET_GOARCH: ${{ matrix.goarch }}
-        run: |
-          archive="imgbuild-${RELEASE_TAG}-${TARGET_GOOS}-${TARGET_GOARCH}.tar.gz"
-          gh release upload "$RELEASE_TAG" "$archive" "${archive}.sha256" --clobber
+        run: ./scripts/upload-release-archive.sh

@@ -24,7 +24,7 @@ jobs:
           go-version-file: go.mod
           check-latest: true
       - run: make all
-      - run: go vet ./...
+      - run: make vet
 
   integration-linux:
     runs-on: ubuntu-latest
@@ -39,17 +39,8 @@ jobs:
         with:
           go-version-file: go.mod
           check-latest: true
-      - name: Install Linux disk tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends parted e2fsprogs gdisk
-      - name: Run privileged Linux integration test
-        run: sudo -E env "PATH=$PATH" go test -v -tags integration -run TestLinuxIntegration ./pkg
-      - name: Verify embedded Linux QEMU asset build
-        run: |
-          make assets-qemu-amd64
-          CGO_ENABLED=0 go build -tags embedassets -o imgbuild .
-          ./imgbuild version
+      - name: Run Linux integration test and embedded asset build
+        run: ./scripts/ci-integration-linux.sh
 
   automerge:
     needs: [test, integration-linux]

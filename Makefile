@@ -1,4 +1,4 @@
-.PHONY: all assets assets-qemu-amd64 assets-qemu-arm64 assets-vm-amd64 assets-vm-arm64 build build-embedded deps dev generate help test version
+.PHONY: all assets assets-qemu-amd64 assets-qemu-arm64 assets-vm-amd64 assets-vm-arm64 build build-embedded deps dev generate help test version vet
 
 CHECK_FILES ?= $$(go list ./... | grep -v /vendor/)
 UNAME_S := $(shell uname -s)
@@ -42,6 +42,9 @@ generate: ## Run code generation
 
 test: ## Run tests
 	go test -v $(CHECK_FILES)
+
+vet: ## Run go vet
+	go vet ./...
 
 version: ## Run goversion. Usage: make version bump="patch" [files="-file=README.md"]
 	@if [ -z "$(bump)" ]; then \
