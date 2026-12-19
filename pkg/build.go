@@ -3,8 +3,10 @@ package imgbuild
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
 )
 
 // BuildOptions configures a Build run.
@@ -64,7 +66,48 @@ func Build(ctx context.Context, cfg *Config, opts BuildOptions) (*BuildResult, e
 	if err := Validate(cfg); err != nil {
 		return nil, err
 	}
-	return nil, errors.New("build backend not yet implemented")
+
+	if opts.Runner == nil {
+		opts.Runner = OSCommandRunner{}
+	}
+	if opts.Stdout == nil {
+		opts.Stdout = os.Stdout
+	}
+	if opts.Stderr == nil {
+		opts.Stderr = os.Stderr
+	}
+
+	cacheDir, err := ResolveCacheDir(opts.CacheDir)
+	if err != nil {
+		return nil, err
+	}
+	opts.CacheDir = cacheDir
+
+	backend := opts.Backend
+	if backend == nil {
+		backend = defaultBackend()
+	}
+
+	sourcePath, err := FetchSource(ctx, cfg.Source, cfg.BaseDir, DownloadOptions{
+		CacheDir:   cacheDir,
+		HTTPClient: opts.HTTPClient,
+		Runner:     opts.Runner,
+		Log:        opts.Stdout,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	imagePath := ResolvePath(cfg.BaseDir, cfg.Image.Path)
+	if err := ExtractImage(ctx, sourcePath, imagePath, cfg.Source.UnarchiveCmd, opts.Runner, opts.Stdout); err != nil {
+		return nil, fmt.Errorf("extract base image: %w", err)
+	}
+
+	if err := backend.Customize(ctx, cfg, imagePath, opts); err != nil {
+		return nil, err
+	}
+
+	return PackageOutput(ctx, opts.Runner, imagePath, cfg.Output, opts.Stdout)
 }
 
 // RunGuest executes the customization job inside the ephemeral Linux microVM.
