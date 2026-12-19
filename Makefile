@@ -2,7 +2,6 @@
 
 CHECK_FILES ?= $$(go list ./... | grep -v /vendor/)
 UNAME_S := $(shell uname -s)
-UNAME_M := $(shell uname -m)
 
 help: ## Show this help.
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {sub("\\\\n",sprintf("\n%22c"," "), $$2);printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -18,19 +17,19 @@ build-embedded: ## Build standalone imgbuild binary with embedded VM/QEMU assets
 		codesign --entitlements entitlements.plist --force -s - ./imgbuild; \
 	fi
 
-assets: assets-vm-arm64 assets-vm-amd64 assets-qemu-amd64 assets-qemu-arm64 ## Build all embedded Linux microVM and QEMU assets via Docker
+assets: assets-vm-arm64 assets-vm-amd64 assets-qemu-amd64 assets-qemu-arm64 ## Build all embedded Linux microVM and QEMU assets in pure Go (no Docker)
 
 assets-vm-arm64: ## Build embedded arm64 Linux kernel + initramfs for Apple Silicon macOS
-	docker build --platform linux/arm64 --output type=local,dest=pkg/vmassets/assets/arm64 -f vm/Dockerfile --target vm-bundle .
+	go run ./vm/buildassets -target vm -arch arm64 -out pkg/vmassets/assets/arm64
 
 assets-vm-amd64: ## Build embedded amd64 Linux kernel + initramfs for Intel macOS
-	docker build --platform linux/amd64 --output type=local,dest=pkg/vmassets/assets/amd64 -f vm/Dockerfile --target vm-bundle .
+	go run ./vm/buildassets -target vm -arch amd64 -out pkg/vmassets/assets/amd64
 
 assets-qemu-amd64: ## Build embedded static QEMU binaries for linux/amd64 hosts
-	docker build --platform linux/amd64 --output type=local,dest=pkg/qemuassets/assets/linux-amd64 -f vm/Dockerfile --target qemu-bundle .
+	go run ./vm/buildassets -target qemu -arch amd64 -out pkg/qemuassets/assets/linux-amd64
 
 assets-qemu-arm64: ## Build embedded static QEMU binaries for linux/arm64 hosts
-	docker build --platform linux/arm64 --output type=local,dest=pkg/qemuassets/assets/linux-arm64 -f vm/Dockerfile --target qemu-bundle .
+	go run ./vm/buildassets -target qemu -arch arm64 -out pkg/qemuassets/assets/linux-arm64
 
 dev: ## Run the CLI
 	go run .

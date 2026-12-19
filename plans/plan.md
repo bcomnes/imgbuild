@@ -210,9 +210,10 @@ imgbuild/
 │   ├── example_test.go          # Runnable library API examples for pkg.go.dev
 │   ├── *_test.go                # Unit tests (run on both macOS and Linux via mock CommandRunner)
 │   ├── vmassets/                # package vmassets (//go:build darwin) — //go:embed vmlinuz + initramfs (-tags embedassets)
-│   └── qemuassets/              # package qemuassets (//go:build linux) — //go:embed qemu-*-static (-tags embedassets)
+│   ├── qemuassets/              # package qemuassets (//go:build linux) — //go:embed qemu-*-static (-tags embedassets)
+│   └── assetbuilder/            # package assetbuilder — pure-Go Alpine APK + newc CPIO asset builder (no Docker)
 └── vm/
-    ├── Dockerfile               # Reproducible builder for Alpine Linux kernel + initramfs + static QEMU assets
+    ├── buildassets/main.go      # CLI runner for pkg/assetbuilder (invoked by make assets)
     └── init                     # Tiny PID 1 init: mount /proc /sys /dev, binfmt_misc, run guest imgbuild, poweroff
 ```
 
@@ -241,7 +242,7 @@ To keep both macOS and Linux builds self-contained and offline-capable without c
   - When a cross-arch image is customized on Linux and no `binfmt_misc` entry exists, `imgbuild` extracts the embedded binary to `<cache-dir>/qemu/<sha256>/` and registers it in `/proc/sys/fs/binfmt_misc/register` with the `:F` flag automatically.
 - **Build & Git Hygiene (`-tags embedassets`)**:
   - `pkg/vmassets/assets/` and `pkg/qemuassets/assets/` are `.gitignore`d so binary blobs never enter git history.
-  - `make assets` builds the reproducible assets via `vm/Dockerfile`; `make build` compiles the root package with `-tags embedassets` (and on macOS runs ad-hoc `codesign --entitlements entitlements.plist --force -s -`).
+  - `make assets` builds the reproducible assets in pure Go via `pkg/assetbuilder` (zero Docker required); `make build-embedded` compiles the root package with `-tags embedassets` (and on macOS runs ad-hoc `codesign --entitlements entitlements.plist --force -s -`).
   - Plain `go test ./...` compiles cleanly without `-tags embedassets` on any fresh checkout (and `-vm-kernel` / `-vm-initramfs` / `qemu.binary` remain available as overrides).
 - **Cache directory resolution (`os.UserCacheDir()`)**:
   - Priority: `-cache-dir` flag -> `IMGBUILD_CACHE_DIR` env var -> OS default (`~/Library/Caches/imgbuild/` on macOS, `$XDG_CACHE_HOME/imgbuild/` on Linux).
@@ -269,7 +270,7 @@ To keep both macOS and Linux builds self-contained and offline-capable without c
 
 ### Phase 3: Embedded Assets & macOS Self-Contained MicroVM Backend (`Virtualization.framework`)
 - Implement `pkg/guest.go` (`RunGuest` operating directly on `/dev/vda` with VirtioFS workspace).
-- Create `vm/Dockerfile`, `vm/init`, and `Makefile` `assets` target to build the reproducible Linux kernel + initramfs bundle (`arm64` and `amd64`) and static `qemu-*-static` binaries.
+- Create `pkg/assetbuilder`, `vm/buildassets`, `vm/init`, and `Makefile` `assets` target to build the reproducible Linux kernel + initramfs bundle (`arm64` and `amd64`) and static `qemu-*-static` binaries in pure Go without Docker.
 - Implement `pkg/vmassets` (`//go:build darwin && embedassets`) and `pkg/qemuassets` (`//go:build linux && embedassets`) with hash-keyed offline materialization into `<cache-dir>/vm/<hash>/` and `<cache-dir>/qemu/<hash>/`, plus automatic Linux `binfmt_misc` registration (`:F` flag).
 - Implement `pkg/backend_darwin.go` using `github.com/Code-Hex/vz/v3`:
   - Materialize embedded `vmlinuz` + `initramfs.cpio.gz` (with `-vm-kernel` / `-vm-initramfs` overrides for development).
