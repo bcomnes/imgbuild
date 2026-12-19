@@ -26,6 +26,10 @@ type GuestJob struct {
 	NoQemu bool `json:"no_qemu,omitempty"`
 	// GrowApplied reports whether the host grew the raw disk image before booting the VM.
 	GrowApplied bool `json:"grow_applied,omitempty"`
+	// Term forwards the host TERM value into the microVM guest environment.
+	Term string `json:"term,omitempty"`
+	// Color controls whether the guest emits ANSI color output on the serial console.
+	Color *bool `json:"color,omitempty"`
 	// StatusFile is the filename inside the shared directory where RunGuest writes GuestStatus.
 	StatusFile string `json:"status_file"`
 }
@@ -99,6 +103,7 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourc
 		SourceArchive: guestSource,
 		NoQemu:        noQemu,
 		GrowApplied:   growApplied,
+		Term:          os.Getenv("TERM"),
 		StatusFile:    "status.json",
 	}
 
@@ -146,6 +151,20 @@ func RunGuest(ctx context.Context, jobPath string, opts GuestOptions) error {
 	}
 	if job.Config.BaseDir == "" {
 		job.Config.BaseDir = filepath.Dir(jobPath)
+	}
+
+	if job.Term != "" {
+		_ = os.Setenv("TERM", job.Term)
+	}
+	if job.Color != nil {
+		if *job.Color {
+			_ = os.Setenv("FORCE_COLOR", "1")
+			_ = os.Unsetenv("NO_COLOR")
+		} else {
+			_ = os.Setenv("NO_COLOR", "1")
+			_ = os.Unsetenv("FORCE_COLOR")
+			_ = os.Unsetenv("CLICOLOR_FORCE")
+		}
 	}
 
 	device := opts.Device

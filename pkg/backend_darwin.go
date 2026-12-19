@@ -4,6 +4,7 @@ package imgbuild
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -74,7 +75,11 @@ func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, imagePath st
 		sourceName = filepath.Base(absSource)
 	}
 
-	if _, err := StageGuestJob(cfg, stageDir, opts.NoQemu, growApplied, sourceName); err != nil {
+	jobPath, err := StageGuestJob(cfg, stageDir, opts.NoQemu, growApplied, sourceName)
+	if err != nil {
+		return err
+	}
+	if err := setGuestJobColor(jobPath, ColorEnabled(opts.Stdout)); err != nil {
 		return err
 	}
 
@@ -326,4 +331,21 @@ done:
 	_ = consoleR.Close()
 	consoleWG.Wait()
 	return vmErr
+}
+
+func setGuestJobColor(jobPath string, enabled bool) error {
+	data, err := os.ReadFile(jobPath)
+	if err != nil {
+		return err
+	}
+	var job GuestJob
+	if err := json.Unmarshal(data, &job); err != nil {
+		return err
+	}
+	job.Color = &enabled
+	out, err := json.MarshalIndent(job, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(jobPath, out, 0o644)
 }

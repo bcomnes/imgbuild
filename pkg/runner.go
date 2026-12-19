@@ -29,7 +29,7 @@ func RunSteps(ctx context.Context, log io.Writer, steps []Step) error {
 			runErr = ctx.Err()
 			break
 		}
-		logf(log, "==> %s\n", step.Name)
+		logf(log, "%s\n", StyleStep(log, "==> "+step.Name))
 		if step.Cleanup != nil {
 			// Register cleanup before Run so partially-completed steps can still unwind.
 			cleanups = append(cleanups, step)
@@ -43,9 +43,9 @@ func RunSteps(ctx context.Context, log io.Writer, steps []Step) error {
 	var cleanupErrs []error
 	for i := len(cleanups) - 1; i >= 0; i-- {
 		step := cleanups[i]
-		logf(log, "==> Cleanup: %s\n", step.Name)
+		logf(log, "%s\n", StyleCleanup(log, "==> Cleanup: "+step.Name))
 		if err := step.Cleanup(); err != nil {
-			logf(log, "warning: cleanup %q failed: %v\n", step.Name, err)
+			logf(log, "%s\n", StyleWarn(log, fmt.Sprintf("warning: cleanup %q failed: %v", step.Name, err)))
 			cleanupErrs = append(cleanupErrs, fmt.Errorf("cleanup %q: %w", step.Name, err))
 		}
 	}

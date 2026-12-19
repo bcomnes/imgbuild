@@ -10,11 +10,15 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
+ln -sf /proc/self/fd /dev/fd
+ln -sf /proc/self/fd/0 /dev/stdin
+ln -sf /proc/self/fd/1 /dev/stdout
+ln -sf /proc/self/fd/2 /dev/stderr
 mkdir -p /dev/pts /run /tmp /mnt/host /mnt/source /mnt/rosetta
 mount -t devpts devpts /dev/pts
 
 # Load VirtIO, filesystem, and binfmt_misc modules if built as modules.
-for mod in virtio_pci virtio_mmio virtio_blk virtio_net virtio_console virtiofs ext4 vfat nls_cp437 nls_iso8859-1 binfmt_misc; do
+for mod in virtio_pci virtio_mmio virtio_blk virtio_net virtio_console virtiofs ext4 btrfs xfs vfat nls_cp437 nls_iso8859-1 binfmt_misc; do
 	modprobe "$mod" 2>/dev/null || true
 done
 

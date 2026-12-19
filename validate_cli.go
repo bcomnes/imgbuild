@@ -62,7 +62,7 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "error: expected exactly one config file argument")
+		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, "error: expected exactly one config file argument"))
 		fs.Usage()
 		return 2
 	}
@@ -72,7 +72,7 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 		Vars:     vars,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "validation failed: %v\n", err)
+		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("validation failed: %v", err)))
 		return 1
 	}
 
@@ -86,7 +86,7 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	fmt.Fprintf(stdout, "Configuration is valid: %s\n", fs.Arg(0))
+	fmt.Fprintln(stdout, imgbuild.StyleSuccess(stdout, fmt.Sprintf("Configuration is valid: %s", fs.Arg(0))))
 	fmt.Fprintf(stdout, "  Source:     %s\n", cfg.Source.URLs[0])
 	fmt.Fprintf(stdout, "  Image:      %s", cfg.Image.Path)
 	if cfg.Image.Method == "new" {

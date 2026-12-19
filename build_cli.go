@@ -41,7 +41,7 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "error: expected exactly one config file argument")
+		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, "error: expected exactly one config file argument"))
 		fs.Usage()
 		return 2
 	}
@@ -51,7 +51,7 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 		Vars:     vars,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "config error: %v\n", err)
+		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("config error: %v", err)))
 		return 1
 	}
 
@@ -71,11 +71,11 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 		Stderr:      stderr,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "build failed: %v\n", err)
+		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("build failed: %v", err)))
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "Build complete: %s\n", res.OutputPath)
+	fmt.Fprintln(stdout, imgbuild.StyleSuccess(stdout, fmt.Sprintf("Build complete: %s", res.OutputPath)))
 	if res.ChecksumPath != "" {
 		fmt.Fprintf(stdout, "Checksum file:  %s (%s)\n", res.ChecksumPath, res.Checksum)
 	}
