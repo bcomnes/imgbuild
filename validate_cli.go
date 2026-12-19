@@ -1,0 +1,105 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+
+	imgbuild "github.com/bcomnes/imgbuild/pkg"
+)
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string {
+	return strings.Join(*s, ",")
+}
+
+func (s *stringSliceFlag) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+type varMapFlag map[string]string
+
+func (m *varMapFlag) String() string {
+	return ""
+}
+
+func (m *varMapFlag) Set(v string) error {
+	idx := strings.IndexByte(v, '=')
+	if idx <= 0 {
+		return fmt.Errorf("invalid -var %q (expected key=value)", v)
+	}
+	if *m == nil {
+		*m = make(map[string]string)
+	}
+	(*m)[v[:idx]] = v[idx+1:]
+	return nil
+}
+
+func runValidateCommand(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var varFiles stringSliceFlag
+	var vars varMapFlag
+	var printJSON bool
+
+	fs.Var(&varFiles, "var-file", "JSON file of variable overrides (repeatable)")
+	fs.Var(&vars, "var", "Variable override in key=value format (repeatable)")
+	fs.BoolVar(&printJSON, "json", false, "Print resolved configuration as JSON")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: imgbuild validate [flags] <config.json>")
+		fs.PrintDefaults()
+	}
+
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "error: expected exactly one config file argument")
+		fs.Usage()
+		return 2
+	}
+
+	cfg, err := imgbuild.LoadConfig(fs.Arg(0), imgbuild.LoadOptions{
+		VarFiles: varFiles,
+		Vars:     vars,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "validation failed: %v\n", err)
+		return 1
+	}
+
+	if printJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(cfg); err != nil {
+			fmt.Fprintf(stderr, "error encoding config: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	fmt.Fprintf(stdout, "Configuration is valid: %s\n", fs.Arg(0))
+	fmt.Fprintf(stdout, "  Source:     %s\n", cfg.Source.URLs[0])
+	fmt.Fprintf(stdout, "  Image:      %s", cfg.Image.Path)
+	if cfg.Image.Size != "" {
+		fmt.Fprintf(stdout, " (resize to %s)", cfg.Image.Size)
+	}
+	fmt.Fprintln(stdout)
+	fmt.Fprintf(stdout, "  Partitions: %d\n", len(cfg.Image.Partitions))
+	fmt.Fprintf(stdout, "  Provision:  %d step(s)\n", len(cfg.Provision))
+	if cfg.Output.Compress != "" {
+		fmt.Fprintf(stdout, "  Compress:   %s\n", cfg.Output.Compress)
+	}
+	if cfg.Output.Checksum != "" {
+		fmt.Fprintf(stdout, "  Checksum:   %s\n", cfg.Output.Checksum)
+	}
+	return 0
+}

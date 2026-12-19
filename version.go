@@ -1,4 +1,4 @@
-package imgbuild
+package main
 
 var (
 	Version = "dev"
