@@ -11,22 +11,48 @@ jobs:
       contents: read
 
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        go: ['^1.25.0']
+        os: [ubuntu-latest, macos-latest]
 
     steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-    - uses: actions/setup-go@v7
-      with:
-        go-version: ${{ matrix.go }}
-        check-latest: true
-    - run: make all
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - run: make all
+      - run: go vet ./...
+
+  integration-linux:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Install Linux disk tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends parted e2fsprogs gdisk
+      - name: Run privileged Linux integration test
+        run: sudo -E env "PATH=$PATH" go test -v -tags integration -run TestLinuxIntegration ./pkg
+      - name: Verify embedded Linux QEMU asset build
+        run: |
+          make assets-qemu-amd64
+          CGO_ENABLED=0 go build -tags embedassets -o imgbuild .
+          ./imgbuild version
 
   automerge:
-    needs: test
+    needs: [test, integration-linux]
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && startsWith(github.head_ref, 'dependabot/github_actions/actions/') }}
     runs-on: ubuntu-latest
     permissions:
