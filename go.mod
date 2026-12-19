@@ -4,7 +4,10 @@ go 1.26.0
 
 tool github.com/bcomnes/goversion/v2
 
-require github.com/Code-Hex/vz/v3 v3.8.0
+require (
+	github.com/Code-Hex/vz/v3 v3.8.0
+	github.com/lima-vm/go-qcow2reader v0.8.0
+)
 
 require (
 	github.com/Code-Hex/go-infinity-channel v1.0.0 // indirect

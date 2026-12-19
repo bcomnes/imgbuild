@@ -11,5 +11,6 @@ When built with `-tags embedassets` (`make assets && make build-embedded`), the 
 - **GNU Parted, e2fsprogs, BusyBox, gptfdisk, util-linux, psmisc, dosfstools, XZ Utils, Zstandard** (from Alpine Linux 3.21) — GPL-2.0 / GPL-3.0 / BSD / public domain.
   Exact package versions are resolved from the Alpine Linux 3.21 repository in [pkg/assetbuilder](./pkg/assetbuilder) and their corresponding sources are available at <https://pkgs.alpinelinux.org/>.
 - **Go dependencies**:
+  - `github.com/lima-vm/go-qcow2reader` — Apache License 2.0.
   - `github.com/Code-Hex/vz/v3` (macOS builds only) — MIT License.
   - `github.com/Code-Hex/go-infinity-channel` (macOS builds only) — MIT License.

@@ -11,9 +11,13 @@ import (
 
 func TestExtractQCOW2StandardAndCompressed(t *testing.T) {
 	dir := t.TempDir()
-	const clusterBits = 12 // 4096-byte clusters
-	const clusterSize = 1 << clusterBits
-	const virtualSize = 3 * clusterSize // 3 clusters: 0=uncompressed, 1=sparse zero, 2=deflate compressed
+	const (
+		qcow2Magic          = 0x514649fb
+		qcow2FlagCompressed = uint64(1) << 62
+		clusterBits         = 12 // 4096-byte clusters
+		clusterSize         = 1 << clusterBits
+		virtualSize         = 3 * clusterSize // 0=uncompressed, 1=sparse zero, 2=deflate compressed
+	)
 
 	cluster0 := bytes.Repeat([]byte("A"), clusterSize)
 	cluster2 := bytes.Repeat([]byte("Z"), clusterSize)
