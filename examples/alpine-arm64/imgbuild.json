@@ -1,0 +1,48 @@
+{
+  "vars": {
+    "hostname": "alpine-arm64",
+    "username": "bret",
+    "github_keys": "https://github.com/bcomnes.keys",
+    "git_user_email": "bcomnes@gmail.com",
+    "git_user_name": "Bret Comnes",
+    "size": "2G",
+    "img_url": "https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/cloud/nocloud_alpine-3.21.7-aarch64-uefi-tiny-r0.qcow2",
+    "img_name": "alpine-arm64.img",
+    "lockdown_root": "true"
+  },
+  "source": {
+    "urls": ["${img_url}"],
+    "checksum_url": "${img_url}.sha512",
+    "checksum_type": "sha512"
+  },
+  "image": {
+    "path": "${img_name}",
+    "size": "${size}",
+    "partitions": [
+      { "index": 1, "name": "efi", "mountpoint": "/boot/efi" },
+      { "index": 2, "name": "root", "mountpoint": "/", "expand": true }
+    ]
+  },
+  "chroot": {
+    "resolv_conf": true
+  },
+  "provision": [
+    {
+      "type": "shell",
+      "script": "bootstrap.sh",
+      "env": {
+        "HOSTNAME": "${hostname}",
+        "USERNAME": "${username}",
+        "GITHUB_KEYS": "${github_keys}",
+        "GIT_USER_NAME": "${git_user_name}",
+        "GIT_USER_EMAIL": "${git_user_email}",
+        "LOCKDOWN_ROOT": "${lockdown_root}"
+      }
+    }
+  ],
+  "output": {
+    "compress": "gz",
+    "checksum": "sha256",
+    "keep_raw": false
+  }
+}

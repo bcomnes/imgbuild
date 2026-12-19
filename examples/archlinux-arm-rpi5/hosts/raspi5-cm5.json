@@ -1,0 +1,8 @@
+{
+  "hostname": "alarm-rpi5-aarch64-cm5",
+  "size": "4G",
+  "img_name": "raspberry-pi5-aarch64-cm5.img",
+  "lockdown_root": "true",
+  "pi5_bootloader": "true",
+  "cm5_usb": "true"
+}

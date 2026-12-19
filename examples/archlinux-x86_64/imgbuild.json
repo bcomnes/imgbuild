@@ -1,0 +1,48 @@
+{
+  "vars": {
+    "hostname": "arch-x86-64",
+    "username": "bret",
+    "github_keys": "https://github.com/bcomnes.keys",
+    "git_user_email": "bcomnes@gmail.com",
+    "git_user_name": "Bret Comnes",
+    "size": "4G",
+    "img_url": "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-basic.qcow2",
+    "img_name": "archlinux-x86_64.img",
+    "lockdown_root": "true"
+  },
+  "source": {
+    "urls": ["${img_url}"],
+    "checksum_url": "${img_url}.SHA256",
+    "checksum_type": "sha256"
+  },
+  "image": {
+    "path": "${img_name}",
+    "size": "${size}",
+    "partitions": [
+      { "index": 2, "name": "efi", "mountpoint": "/efi" },
+      { "index": 3, "name": "root", "mountpoint": "/", "expand": true }
+    ]
+  },
+  "chroot": {
+    "resolv_conf": true
+  },
+  "provision": [
+    {
+      "type": "shell",
+      "script": "bootstrap.sh",
+      "env": {
+        "HOSTNAME": "${hostname}",
+        "USERNAME": "${username}",
+        "GITHUB_KEYS": "${github_keys}",
+        "GIT_USER_NAME": "${git_user_name}",
+        "GIT_USER_EMAIL": "${git_user_email}",
+        "LOCKDOWN_ROOT": "${lockdown_root}"
+      }
+    }
+  ],
+  "output": {
+    "compress": "gz",
+    "checksum": "sha256",
+    "keep_raw": false
+  }
+}

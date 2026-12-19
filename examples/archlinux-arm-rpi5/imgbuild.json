@@ -1,0 +1,76 @@
+{
+  "vars": {
+    "hostname": "alarm-rpi5-aarch64",
+    "username": "bret",
+    "github_keys": "https://github.com/bcomnes.keys",
+    "git_user_email": "bcomnes@gmail.com",
+    "git_user_name": "Bret Comnes",
+    "size": "4G",
+    "img_url": "http://os.archlinuxarm.org/os/ArchLinuxARM-rpi-aarch64-latest.tar.gz",
+    "img_name": "raspberry-pi5-aarch64.img",
+    "lockdown_root": "true",
+    "pi5_bootloader": "true",
+    "cm5_usb": "false"
+  },
+  "source": {
+    "urls": ["${img_url}"],
+    "checksum_url": "${img_url}.md5",
+    "checksum_type": "md5",
+    "unarchive_cmd": ["bsdtar", "-xpf", "$ARCHIVE_PATH", "-C", "$MOUNTPOINT"]
+  },
+  "image": {
+    "method": "new",
+    "path": "${img_name}",
+    "size": "${size}",
+    "partition_table": "dos",
+    "partitions": [
+      {
+        "index": 1,
+        "name": "boot",
+        "type": "b",
+        "start_sector": 2048,
+        "size": "256M",
+        "filesystem": "vfat",
+        "mountpoint": "/boot"
+      },
+      {
+        "index": 2,
+        "name": "root",
+        "type": "83",
+        "start_sector": 526336,
+        "size": "0",
+        "filesystem": "ext4",
+        "mountpoint": "/"
+      }
+    ]
+  },
+  "chroot": {
+    "resolv_conf": true
+  },
+  "provision": [
+    { "type": "file", "source": "files/resizerootfs", "destination": "/usr/sbin/resizerootfs", "mode": "0755" },
+    { "type": "file", "source": "files/resizerootfs.service", "destination": "/etc/systemd/system/resizerootfs.service", "mode": "0644" },
+    { "type": "file", "source": "files/mac-host", "destination": "/usr/sbin/mac-host", "mode": "0755" },
+    { "type": "file", "source": "files/mac-host.service", "destination": "/etc/systemd/system/mac-host.service", "mode": "0644" },
+    { "type": "file", "source": "files/throttle.sh", "destination": "/tmp/throttle.sh", "mode": "0755" },
+    {
+      "type": "shell",
+      "script": "bootstrap.sh",
+      "env": {
+        "HOSTNAME": "${hostname}",
+        "USERNAME": "${username}",
+        "GITHUB_KEYS": "${github_keys}",
+        "GIT_USER_NAME": "${git_user_name}",
+        "GIT_USER_EMAIL": "${git_user_email}",
+        "LOCKDOWN_ROOT": "${lockdown_root}",
+        "PI5_BOOTLOADER": "${pi5_bootloader}",
+        "CM5_USB": "${cm5_usb}"
+      }
+    }
+  ],
+  "output": {
+    "compress": "gz",
+    "checksum": "sha256",
+    "keep_raw": false
+  }
+}

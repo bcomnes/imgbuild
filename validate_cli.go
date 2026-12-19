@@ -89,7 +89,9 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "Configuration is valid: %s\n", fs.Arg(0))
 	fmt.Fprintf(stdout, "  Source:     %s\n", cfg.Source.URLs[0])
 	fmt.Fprintf(stdout, "  Image:      %s", cfg.Image.Path)
-	if cfg.Image.Size != "" {
+	if cfg.Image.Method == "new" {
+		fmt.Fprintf(stdout, " (new %s %s)", cfg.Image.Size, cfg.Image.PartitionTable)
+	} else if cfg.Image.Size != "" {
 		fmt.Fprintf(stdout, " (resize to %s)", cfg.Image.Size)
 	}
 	fmt.Fprintln(stdout)
