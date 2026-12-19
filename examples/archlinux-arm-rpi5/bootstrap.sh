@@ -19,13 +19,13 @@ set -u
 # Initialize pacman keyring and upgrade base system.
 pacman-key --init
 pacman-key --populate archlinuxarm
-pacman -Syyu --noconfirm --needed
+pacman -Syyu --noconfirm --needed --disable-sandbox
 gpgconf --kill all
 
 # Switch to Raspberry Pi 5 16k kernel and official RPi firmware/bootloader.
 if [ "$pi5_bootloader" = "true" ]; then
   pacman -R linux-aarch64 uboot-raspberrypi --noconfirm
-  pacman -S linux-rpi-16k raspberrypi-bootloader firmware-raspberrypi raspberrypi-utils --noconfirm --needed
+  pacman -S linux-rpi-16k raspberrypi-bootloader firmware-raspberrypi raspberrypi-utils --noconfirm --needed --disable-sandbox
 fi
 
 # Localization.
@@ -37,23 +37,25 @@ LC_ALL=en_US.UTF-8
 EOF
 
 # Install utilities and initialize etckeeper.
-pacman -S git etckeeper glibc vim htop parted sudo --noconfirm --needed
+pacman -S git etckeeper glibc vim htop parted sudo --noconfirm --needed --disable-sandbox
+
+echo "${hostname}" > /etc/hostname
 
 export HOME=/root
 git config --global user.email "${git_user_email}"
 git config --global user.name "${git_user_name}"
 
-etckeeper init
-cd /etc
-git add -A
-git commit -m 'initial commit'
+if [ ! -d /etc/.git ]; then
+  etckeeper init
+  cd /etc
+  git add -A
+  git commit -m 'initial commit'
+fi
 systemctl enable etckeeper.timer
 
 # Enable first-boot resize and MAC-suffix hostname services.
 systemctl enable resizerootfs.service
 systemctl enable mac-host.service
-
-echo "${hostname}" > /etc/hostname
 
 # Ensure Ethernet DHCP network profile exists.
 if [ ! -f /etc/systemd/network/en.network ]; then

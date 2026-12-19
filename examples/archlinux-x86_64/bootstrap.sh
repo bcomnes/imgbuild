@@ -17,7 +17,7 @@ set -u
 # Initialize keyring if needed and upgrade packages.
 pacman-key --init
 pacman-key --populate archlinux
-pacman -Syyu --noconfirm --needed
+pacman -Syyu --noconfirm --needed --disable-sandbox
 gpgconf --kill all
 
 # Localization.
@@ -29,7 +29,9 @@ LC_ALL=en_US.UTF-8
 EOF
 
 # Install utilities and initialize etckeeper.
-pacman -S git etckeeper vim htop parted sudo openssh curl --noconfirm --needed
+pacman -S git etckeeper vim htop parted sudo openssh curl --noconfirm --needed --disable-sandbox
+
+echo "${hostname}" > /etc/hostname
 
 export HOME=/root
 git config --global user.email "${git_user_email}"
@@ -42,8 +44,6 @@ if [ ! -d /etc/.git ]; then
   git commit -m 'initial commit'
 fi
 systemctl enable etckeeper.timer
-
-echo "${hostname}" > /etc/hostname
 
 # Enable systemd-resolved with mDNS and SSH.
 mkdir -p /etc/systemd/resolved.conf.d
