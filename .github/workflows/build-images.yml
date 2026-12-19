@@ -21,45 +21,31 @@ on:
 permissions: {}
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Select image matrix
+        id: matrix
+        env:
+          TARGET: ${{ inputs.target }}
+        run: ./scripts/ci-image-matrix.sh
+
   build:
+    needs: prepare
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     strategy:
       fail-fast: false
-      matrix:
-        image:
-          - name: archlinux-arm-rpi5
-            config: examples/archlinux-arm-rpi5/imgbuild.json
-            var_file: examples/archlinux-arm-rpi5/hosts/raspi5-aarch64.json
-            artifact: raspberry-pi5-aarch64.img
-          - name: archlinux-arm-rpi5-debug
-            config: examples/archlinux-arm-rpi5/imgbuild.json
-            var_file: examples/archlinux-arm-rpi5/hosts/raspi5-aarch64-debug.json
-            artifact: raspberry-pi5-aarch64-debug.img
-          - name: archlinux-arm-rpi5-cm5
-            config: examples/archlinux-arm-rpi5/imgbuild.json
-            var_file: examples/archlinux-arm-rpi5/hosts/raspi5-cm5.json
-            artifact: raspberry-pi5-aarch64-cm5.img
-          - name: archlinux-arm-rpi5-cm5-debug
-            config: examples/archlinux-arm-rpi5/imgbuild.json
-            var_file: examples/archlinux-arm-rpi5/hosts/raspi5-cm5-debug.json
-            artifact: raspberry-pi5-aarch64-cm5-debug.img
-          - name: archlinux-x86_64
-            config: examples/archlinux-x86_64/imgbuild.json
-            var_file: ""
-            artifact: archlinux-x86_64.img
-          - name: alpine-arm64
-            config: examples/alpine-arm64/imgbuild.json
-            var_file: examples/alpine-arm64/hosts/alpine-arm64.json
-            artifact: alpine-arm64.img
-          - name: alpine-arm64-debug
-            config: examples/alpine-arm64/imgbuild.json
-            var_file: examples/alpine-arm64/hosts/alpine-arm64-debug.json
-            artifact: alpine-arm64-debug.img
-
-    if: ${{ inputs.target == 'all' || inputs.target == matrix.image.name }}
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     steps:
       - uses: actions/checkout@v7
