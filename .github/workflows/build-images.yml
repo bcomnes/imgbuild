@@ -78,7 +78,7 @@ jobs:
 
   build:
     needs: prepare
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.image.runner }}
     permissions:
       contents: read
 
@@ -100,7 +100,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: .imgbuild-cache
-          key: ${{ runner.os }}-${{ matrix.image.name }}-imgbuild-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.image.name }}-imgbuild-cache
 
       - name: Build image
         env:

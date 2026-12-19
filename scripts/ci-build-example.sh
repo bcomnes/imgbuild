@@ -25,7 +25,8 @@ sudo apt-get install -y --no-install-recommends \
   psmisc \
   util-linux
 
-make assets-qemu-amd64
+goarch="$(go env GOARCH)"
+make "assets-qemu-${goarch}"
 CGO_ENABLED=0 go build -tags embedassets -o ./imgbuild .
 
 args=(

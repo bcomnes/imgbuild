@@ -6,13 +6,13 @@ set -euo pipefail
 TARGET="${TARGET:-all}"
 
 ALL_IMAGES='[
-  {"name":"archlinux-arm-rpi5","config":"examples/archlinux-arm-rpi5/imgbuild.json","var_file":"examples/archlinux-arm-rpi5/hosts/raspi5-aarch64.json","artifact":"raspberry-pi5-aarch64.img"},
-  {"name":"archlinux-arm-rpi5-debug","config":"examples/archlinux-arm-rpi5/imgbuild.json","var_file":"examples/archlinux-arm-rpi5/hosts/raspi5-aarch64-debug.json","artifact":"raspberry-pi5-aarch64-debug.img"},
-  {"name":"archlinux-arm-rpi5-cm5","config":"examples/archlinux-arm-rpi5/imgbuild.json","var_file":"examples/archlinux-arm-rpi5/hosts/raspi5-cm5.json","artifact":"raspberry-pi5-aarch64-cm5.img"},
-  {"name":"archlinux-arm-rpi5-cm5-debug","config":"examples/archlinux-arm-rpi5/imgbuild.json","var_file":"examples/archlinux-arm-rpi5/hosts/raspi5-cm5-debug.json","artifact":"raspberry-pi5-aarch64-cm5-debug.img"},
-  {"name":"archlinux-x86_64","config":"examples/archlinux-x86_64/imgbuild.json","var_file":"","artifact":"archlinux-x86_64.img"},
-  {"name":"alpine-arm64","config":"examples/alpine-arm64/imgbuild.json","var_file":"examples/alpine-arm64/hosts/alpine-arm64.json","artifact":"alpine-arm64.img"},
-  {"name":"alpine-arm64-debug","config":"examples/alpine-arm64/imgbuild.json","var_file":"examples/alpine-arm64/hosts/alpine-arm64-debug.json","artifact":"alpine-arm64-debug.img"}
+  {"name":"archlinux-arm-rpi5","runner":"ubuntu-24.04-arm","config":"examples/archlinux-arm-rpi5/imgbuild.json","var_file":"examples/archlinux-arm-rpi5/hosts/raspi5-aarch64.json","artifact":"raspberry-pi5-aarch64.img"},
+  {"name":"archlinux-arm-rpi5-debug","runner":"ubuntu-24.04-arm","config":"examples/archlinux-arm-rpi5/imgbuild.json","var_file":"examples/archlinux-arm-rpi5/hosts/raspi5-aarch64-debug.json","artifact":"raspberry-pi5-aarch64-debug.img"},
+  {"name":"archlinux-arm-rpi5-cm5","runner":"ubuntu-24.04-arm","config":"examples/archlinux-arm-rpi5/imgbuild.json","var_file":"examples/archlinux-arm-rpi5/hosts/raspi5-cm5.json","artifact":"raspberry-pi5-aarch64-cm5.img"},
+  {"name":"archlinux-arm-rpi5-cm5-debug","runner":"ubuntu-24.04-arm","config":"examples/archlinux-arm-rpi5/imgbuild.json","var_file":"examples/archlinux-arm-rpi5/hosts/raspi5-cm5-debug.json","artifact":"raspberry-pi5-aarch64-cm5-debug.img"},
+  {"name":"archlinux-x86_64","runner":"ubuntu-latest","config":"examples/archlinux-x86_64/imgbuild.json","var_file":"","artifact":"archlinux-x86_64.img"},
+  {"name":"alpine-arm64","runner":"ubuntu-24.04-arm","config":"examples/alpine-arm64/imgbuild.json","var_file":"examples/alpine-arm64/hosts/alpine-arm64.json","artifact":"alpine-arm64.img"},
+  {"name":"alpine-arm64-debug","runner":"ubuntu-24.04-arm","config":"examples/alpine-arm64/imgbuild.json","var_file":"examples/alpine-arm64/hosts/alpine-arm64-debug.json","artifact":"alpine-arm64-debug.img"}
 ]'
 
 if [ "$TARGET" = "all" ]; then

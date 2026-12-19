@@ -19,7 +19,7 @@ import (
 const DefaultAlpineMirror = "https://dl-cdn.alpinelinux.org/alpine"
 
 // DefaultAlpineVersion is the pinned Alpine Linux release branch used to assemble microVM assets.
-const DefaultAlpineVersion = "v3.21"
+const DefaultAlpineVersion = "v3.25"
 
 // APKPackage holds metadata parsed from an Alpine APKINDEX entry.
 type APKPackage struct {
