@@ -16,7 +16,6 @@ mkdir -p "$CACHE_DIR" "$OUT_DIR"
 
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  binfmt-support \
   dosfstools \
   e2fsprogs \
   fdisk \
@@ -24,10 +23,10 @@ sudo apt-get install -y --no-install-recommends \
   libarchive-tools \
   parted \
   psmisc \
-  qemu-user-static \
   util-linux
 
-go build -o ./imgbuild .
+make assets-qemu-amd64
+CGO_ENABLED=0 go build -tags embedassets -o ./imgbuild .
 
 args=(
   build

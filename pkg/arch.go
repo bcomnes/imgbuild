@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -216,16 +217,22 @@ func matchesArchBinfmt(e BinfmtEntry, targetArch string) bool {
 	}
 }
 
-// RegisterBinfmt writes a binfmt_misc registration spec to <binfmtDir>/register.
+// RegisterBinfmt writes a binfmt_misc registration spec to <binfmtDir>/register,
+// mounting the binfmt_misc filesystem automatically if needed on Linux hosts.
 func RegisterBinfmt(binfmtDir, targetArch, interpreterPath string) error {
 	if binfmtDir == "" {
 		binfmtDir = "/proc/sys/fs/binfmt_misc"
+	}
+	registerPath := filepath.Join(binfmtDir, "register")
+	if binfmtDir == "/proc/sys/fs/binfmt_misc" {
+		if _, err := os.Stat(registerPath); os.IsNotExist(err) {
+			_ = exec.Command("mount", "-t", "binfmt_misc", "binfmt_misc", binfmtDir).Run()
+		}
 	}
 	spec, err := BinfmtRegistrationSpec(targetArch, interpreterPath)
 	if err != nil {
 		return err
 	}
-	registerPath := filepath.Join(binfmtDir, "register")
 	if err := os.WriteFile(registerPath, []byte(spec), 0o200); err != nil {
 		return fmt.Errorf("register binfmt_misc for %s: %w", targetArch, err)
 	}
