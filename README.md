@@ -4,38 +4,116 @@
 
 [action-img]: https://github.com/bcomnes/imgbuild/actions/workflows/test.yml/badge.svg
 [action-url]: https://github.com/bcomnes/imgbuild/actions/workflows/test.yml
-[pkg-go-dev-img]: https://pkg.go.dev/badge/github.com/bcomnes/imgbuild
-[pkg-go-dev-url]: https://pkg.go.dev/github.com/bcomnes/imgbuild
+[pkg-go-dev-img]: https://pkg.go.dev/badge/github.com/bcomnes/imgbuild/pkg
+[pkg-go-dev-url]: https://pkg.go.dev/github.com/bcomnes/imgbuild/pkg
 
-
-WIP - nothing to see here
+Standalone Go CLI and library for downloading existing flashable Linux disk images (`x86_64`, `arm64`, and `armv7`), customizing them offline inside a Linux chroot, and saving ready-to-flash copies with optional compression and checksums.
+Works natively on **Linux** and inside a self-contained **macOS** Linux microVM powered by Apple `Virtualization.framework` (no Docker, Lima, Homebrew QEMU, or `sudo` needed on macOS).
 
 ## Install
 
 ```console
-go get github.com/bcomnes/imgbuild
+go install github.com/bcomnes/imgbuild@latest
 ```
 
-## Usage
+To build a fully self-contained binary with embedded macOS microVM (`vmlinuz` + `initramfs`) and Linux static QEMU assets:
 
-``` go
-package main
+```console
+make assets
+make build-embedded
+```
 
-import (
-  "github.com/bcomnes/imgbuild"
-)
+## CLI Usage
 
-func main() {
-  fmt.Println("hello world")
+```console
+# Validate a config and variable overrides without modifying disk
+imgbuild validate -var-file hosts/pi5.json imgbuild.json
+
+# Customize an image on macOS (unprivileged, boots embedded Linux microVM)
+imgbuild build -var-file hosts/pi5.json imgbuild.json
+
+# Customize an image on Linux (native losetup + mount + chroot)
+sudo imgbuild build -var-file hosts/pi5.json imgbuild.json
+
+# Print version
+imgbuild version
+```
+
+### Example Configuration (`imgbuild.json`)
+
+```json
+{
+  "vars": {
+    "hostname": "my-pi",
+    "size": "4G",
+    "img_url": "https://downloads.raspberrypi.com/raspios_lite_arm64/images/.../raspios-bookworm-arm64-lite.img.xz",
+    "img_name": "raspberry-pi-custom.img"
+  },
+  "source": {
+    "urls": ["${img_url}"],
+    "checksum_url": "${img_url}.sha256",
+    "checksum_type": "sha256"
+  },
+  "image": {
+    "path": "${img_name}",
+    "size": "${size}",
+    "partitions": [
+      { "index": 1, "mountpoint": "/boot/firmware" },
+      { "index": 2, "mountpoint": "/", "expand": true }
+    ]
+  },
+  "provision": [
+    { "type": "file", "source": "files/firstboot.sh", "destination": "/usr/local/sbin/firstboot.sh", "mode": "0755" },
+    {
+      "type": "shell",
+      "script": "customize.sh",
+      "env": {
+        "HOSTNAME": "${hostname}"
+      }
+    }
+  ],
+  "output": {
+    "compress": "xz",
+    "checksum": "sha256",
+    "keep_raw": false
+  }
 }
 ```
 
-See more examples on [PkgGoDev][pkg-go-dev-url].
+## Library Usage
 
-## API
+The CLI is a thin frontend over the public Go library in `github.com/bcomnes/imgbuild/pkg`.
 
-See API docs on [PkgGoDev][pkg-go-dev-url].
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	imgbuild "github.com/bcomnes/imgbuild/pkg"
+)
+
+func main() {
+	cfg, err := imgbuild.LoadConfig("imgbuild.json", imgbuild.LoadOptions{
+		VarFiles: []string{"hosts/pi5.json"},
+		Vars:     map[string]string{"hostname": "pi5-node-01"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	res, err := imgbuild.Build(context.Background(), cfg, imgbuild.BuildOptions{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("Built:", res.OutputPath)
+}
+```
+
+See full API docs on [PkgGoDev][pkg-go-dev-url].
 
 ## License
 
-MIT
+MIT (see [LICENSE](./LICENSE) and [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md) for embedded runtime components).
