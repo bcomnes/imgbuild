@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net/http"
@@ -91,7 +92,7 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 
 	// 3. Fetch Alpine APKINDEX and resolve dependencies.
 	logf(opts.Log, "Fetching Alpine %s APKINDEX (%s)\n", version, alpineArch)
-	idx, err := FetchAPKIndex(ctx, opts.HTTPClient, mirror, version, alpineArch, []string{"main", "community"})
+	idx, err := FetchAPKIndex(ctx, opts.HTTPClient, mirror, version, alpineArch, []string{"main", "community"}, opts.CacheDir)
 	if err != nil {
 		return err
 	}
@@ -103,7 +104,7 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 		"dosfstools",
 		"e2fsprogs",
 		"e2fsprogs-extra",
-		"gptfdisk",
+		"sgdisk",
 		"iproute2-minimal",
 		"kmod",
 		"parted",
@@ -163,19 +164,13 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 		return fmt.Errorf("boot/vmlinuz-virt not found in linux-virt package")
 	}
 
-	// Apple Virtualization.framework on arm64 expects an uncompressed Linux Image.
-	if opts.Arch == "arm64" && len(kernelBytes) >= 2 && kernelBytes[0] == 0x1f && kernelBytes[1] == 0x8b {
-		logf(opts.Log, "Decompressing gzip-wrapped arm64 vmlinuz for Virtualization.framework\n")
-		gr, err := gzip.NewReader(bytes.NewReader(kernelBytes))
+	// Apple Virtualization.framework on arm64 expects an uncompressed raw ARM64 Linux Image.
+	if opts.Arch == "arm64" {
+		unwrapped, err := unwrapARM64Kernel(kernelBytes)
 		if err != nil {
-			return fmt.Errorf("decompress arm64 vmlinuz: %w", err)
+			return fmt.Errorf("unwrap arm64 vmlinuz: %w", err)
 		}
-		uncompressed, err := io.ReadAll(gr)
-		_ = gr.Close()
-		if err != nil {
-			return fmt.Errorf("read decompressed arm64 vmlinuz: %w", err)
-		}
-		kernelBytes = uncompressed
+		kernelBytes = unwrapped
 	}
 
 	// Wire busybox.static -> /bin/busybox and /bin/sh so /init can run and install all applets.
@@ -241,7 +236,7 @@ func BuildQemuBundle(ctx context.Context, opts BuildOptions) error {
 	}
 
 	logf(opts.Log, "Building QEMU bundle for linux/%s (%s %s)\n", opts.Arch, version, alpineArch)
-	idx, err := FetchAPKIndex(ctx, opts.HTTPClient, mirror, version, alpineArch, []string{"main", "community"})
+	idx, err := FetchAPKIndex(ctx, opts.HTTPClient, mirror, version, alpineArch, []string{"main", "community"}, opts.CacheDir)
 	if err != nil {
 		return err
 	}
@@ -352,4 +347,51 @@ func logf(w io.Writer, format string, args ...any) {
 		return
 	}
 	_, _ = fmt.Fprintf(w, format, args...)
+}
+
+// unwrapARM64Kernel converts an Alpine arm64 vmlinuz (plain gzip or Linux EFI zboot "zimg")
+// into a raw uncompressed ARM64 Linux Image required by Apple Virtualization.framework.
+func unwrapARM64Kernel(data []byte) ([]byte, error) {
+	// Case 1: Linux EFI zboot container (header: "MZ\x00\x00zimg", payload offset at [8:12], size at [12:16], algo at [24:32]).
+	if len(data) >= 32 && string(data[4:8]) == "zimg" {
+		offset := binary.LittleEndian.Uint32(data[8:12])
+		size := binary.LittleEndian.Uint32(data[12:16])
+		if uint64(offset)+uint64(size) > uint64(len(data)) {
+			return nil, fmt.Errorf("invalid zimg payload bounds (offset=%d size=%d len=%d)", offset, size, len(data))
+		}
+		algo := strings.TrimRight(string(data[24:32]), "\x00")
+		payload := data[offset : offset+size]
+		switch algo {
+		case "gzip":
+			gr, err := gzip.NewReader(bytes.NewReader(payload))
+			if err != nil {
+				return nil, fmt.Errorf("open zimg gzip payload: %w", err)
+			}
+			out, err := io.ReadAll(gr)
+			_ = gr.Close()
+			if err != nil {
+				return nil, fmt.Errorf("read zimg gzip payload: %w", err)
+			}
+			return out, nil
+		default:
+			return nil, fmt.Errorf("unsupported zimg compression %q", algo)
+		}
+	}
+
+	// Case 2: Raw gzip-compressed Image.
+	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
+		gr, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("open gzip kernel: %w", err)
+		}
+		out, err := io.ReadAll(gr)
+		_ = gr.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read gzip kernel: %w", err)
+		}
+		return out, nil
+	}
+
+	// Case 3: Already an uncompressed ARM64 Image.
+	return data, nil
 }

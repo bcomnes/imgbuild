@@ -156,20 +156,37 @@ func stripAPKConstraint(token string) string {
 }
 
 // FetchAPKIndex downloads and parses APKINDEX.tar.gz for the requested Alpine repositories.
-func FetchAPKIndex(ctx context.Context, client *http.Client, mirror, version, alpineArch string, repos []string) (*APKIndex, error) {
+// When cacheDir is non-empty and a cached APKINDEX.tar.gz exists, it is reused without network access.
+func FetchAPKIndex(ctx context.Context, client *http.Client, mirror, version, alpineArch string, repos []string, cacheDir string) (*APKIndex, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
 	idx := &APKIndex{}
 	for _, repo := range repos {
-		url := fmt.Sprintf("%s/%s/%s/%s/APKINDEX.tar.gz", strings.TrimRight(mirror, "/"), version, repo, alpineArch)
-		data, err := httpGetBytes(ctx, client, url)
-		if err != nil {
-			return nil, fmt.Errorf("fetch %s: %w", url, err)
+		var data []byte
+		var cached string
+		if cacheDir != "" {
+			cached = filepath.Join(cacheDir, version, alpineArch, repo, "APKINDEX.tar.gz")
+			if b, err := os.ReadFile(cached); err == nil && len(b) > 0 {
+				data = b
+			}
+		}
+		if len(data) == 0 {
+			url := fmt.Sprintf("%s/%s/%s/%s/APKINDEX.tar.gz", strings.TrimRight(mirror, "/"), version, repo, alpineArch)
+			var err error
+			data, err = httpGetBytes(ctx, client, url)
+			if err != nil {
+				return nil, fmt.Errorf("fetch %s: %w", url, err)
+			}
+			if cached != "" {
+				if err := os.MkdirAll(filepath.Dir(cached), 0o755); err == nil {
+					_ = os.WriteFile(cached, data, 0o644)
+				}
+			}
 		}
 		indexText, err := extractFileFromTarGZ(data, "APKINDEX")
 		if err != nil {
-			return nil, fmt.Errorf("read APKINDEX from %s: %w", url, err)
+			return nil, fmt.Errorf("read APKINDEX (%s): %w", repo, err)
 		}
 		ParseAPKIndex(string(indexText), repo, idx)
 	}
@@ -246,6 +263,11 @@ func ExtractAPK(apkBytes []byte, handler APKFileHandler) error {
 			}
 		}
 
+		// Drain remaining padding and gzip trailer bytes so br is aligned at the next stream header.
+		if _, err := io.Copy(io.Discard, gz); err != nil {
+			return fmt.Errorf("drain apk gzip stream: %w", err)
+		}
+
 		if err := gz.Reset(br); err != nil {
 			if errors.Is(err, io.EOF) {
 				break
@@ -279,6 +301,7 @@ func extractFileFromTarGZ(gzBytes []byte, targetName string) ([]byte, error) {
 				return io.ReadAll(tr)
 			}
 		}
+		_, _ = io.Copy(io.Discard, gz)
 		if err := gz.Reset(br); err != nil {
 			if errors.Is(err, io.EOF) {
 				break

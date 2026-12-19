@@ -115,7 +115,7 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	bootLoader, err := vz.NewLinuxBootLoader(
 		kernelPath,
 		vz.WithInitrd(initramfsPath),
-		vz.WithCommandLine("console=hvc0 quiet"),
+		vz.WithCommandLine("console=hvc0 rdinit=/init quiet loglevel=3"),
 	)
 	if err != nil {
 		return fmt.Errorf("create Linux boot loader: %w", err)
@@ -156,14 +156,15 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	}
 	defer consoleR.Close()
 
-	devNull, err := os.Open(os.DevNull)
+	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		_ = consoleW.Close()
-		return fmt.Errorf("open %s: %w", os.DevNull, err)
+		return fmt.Errorf("create serial input pipe: %w", err)
 	}
-	defer devNull.Close()
+	defer stdinR.Close()
+	defer stdinW.Close()
 
-	serialAttachment, err := vz.NewFileHandleSerialPortAttachment(devNull, consoleW)
+	serialAttachment, err := vz.NewFileHandleSerialPortAttachment(stdinR, consoleW)
 	if err != nil {
 		_ = consoleW.Close()
 		return fmt.Errorf("create serial attachment: %w", err)
@@ -287,7 +288,10 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	}
 
 done:
+	// Close both ends of the serial pipe because Virtualization.framework's
+	// NSFileHandle retains a duplicated fd until Objective-C ARC releases the VM.
 	_ = consoleW.Close()
+	_ = consoleR.Close()
 	consoleWG.Wait()
 	return vmErr
 }

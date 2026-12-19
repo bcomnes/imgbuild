@@ -105,3 +105,42 @@ func TestExtractAPKMultistream(t *testing.T) {
 		t.Fatalf("extracted usr/bin/demo = %q, want elf-bytes", got["usr/bin/demo"])
 	}
 }
+
+func TestUnwrapARM64KernelZimg(t *testing.T) {
+	wantImage := []byte("UNCOMPRESSED-ARM64-LINUX-KERNEL-IMAGE-DATA")
+
+	var gzPayload bytes.Buffer
+	gw := gzip.NewWriter(&gzPayload)
+	_, _ = gw.Write(wantImage)
+	_ = gw.Close()
+
+	// Build a minimal Linux EFI zboot ("MZ\x00\x00zimg") container.
+	const headerLen = 64
+	zimg := make([]byte, headerLen+gzPayload.Len())
+	copy(zimg[0:4], []byte{'M', 'Z', 0, 0})
+	copy(zimg[4:8], []byte("zimg"))
+	zimg[8] = headerLen
+	sz := uint32(gzPayload.Len())
+	zimg[12] = byte(sz)
+	zimg[13] = byte(sz >> 8)
+	zimg[14] = byte(sz >> 16)
+	zimg[15] = byte(sz >> 24)
+	copy(zimg[24:28], []byte("gzip"))
+	copy(zimg[headerLen:], gzPayload.Bytes())
+
+	got, err := unwrapARM64Kernel(zimg)
+	if err != nil {
+		t.Fatalf("unwrapARM64Kernel(zimg) failed: %v", err)
+	}
+	if !bytes.Equal(got, wantImage) {
+		t.Fatalf("got %q, want %q", got, wantImage)
+	}
+
+	gotGZ, err := unwrapARM64Kernel(gzPayload.Bytes())
+	if err != nil {
+		t.Fatalf("unwrapARM64Kernel(gzip) failed: %v", err)
+	}
+	if !bytes.Equal(gotGZ, wantImage) {
+		t.Fatalf("got %q, want %q", gotGZ, wantImage)
+	}
+}

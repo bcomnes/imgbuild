@@ -549,13 +549,36 @@ func extractGzip(archivePath, destPath string) error {
 	}
 	defer in.Close()
 
-	gz, err := gzip.NewReader(in)
+	br := bufio.NewReader(in)
+	gz, err := gzip.NewReader(br)
 	if err != nil {
 		return fmt.Errorf("open gzip %s: %w", archivePath, err)
 	}
 	defer gz.Close()
 
-	return writeReaderAtomic(destPath, gz, 0o644)
+	// Support valid concatenated multistream gzip files while ignoring trailing
+	// non-gzip metadata bytes (such as OpenWrt firmware trailers), matching gzip(1).
+	pr, pw := io.Pipe()
+	go func() {
+		for {
+			gz.Multistream(false)
+			if _, err := io.Copy(pw, gz); err != nil {
+				_ = pw.CloseWithError(err)
+				return
+			}
+			magic, err := br.Peek(2)
+			if err != nil || len(magic) < 2 || magic[0] != 0x1f || magic[1] != 0x8b {
+				_ = pw.Close()
+				return
+			}
+			if err := gz.Reset(br); err != nil {
+				_ = pw.CloseWithError(err)
+				return
+			}
+		}
+	}()
+
+	return writeReaderAtomic(destPath, pr, 0o644)
 }
 
 func extractZip(archivePath, destPath string) error {

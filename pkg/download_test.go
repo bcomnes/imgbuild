@@ -189,6 +189,26 @@ func TestExtractImageFormats(t *testing.T) {
 		}
 	})
 
+	t.Run("gzip with trailing metadata", func(t *testing.T) {
+		src := filepath.Join(dir, "in-trailing.img.gz")
+		dst := filepath.Join(dir, "out-trailing.img")
+		var buf bytes.Buffer
+		gw := gzip.NewWriter(&buf)
+		_, _ = gw.Write(want)
+		_ = gw.Close()
+		buf.Write([]byte("OPENWRT-METADATA-TRAILER\x00\x00"))
+		if err := os.WriteFile(src, buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := ExtractImage(context.Background(), src, dst, nil, nil, nil); err != nil {
+			t.Fatalf("ExtractImage gz with trailing bytes failed: %v", err)
+		}
+		got, err := os.ReadFile(dst)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("extracted gz = %q, err = %v", got, err)
+		}
+	})
+
 	t.Run("zip", func(t *testing.T) {
 		src := filepath.Join(dir, "in.zip")
 		dst := filepath.Join(dir, "out-zip.img")
