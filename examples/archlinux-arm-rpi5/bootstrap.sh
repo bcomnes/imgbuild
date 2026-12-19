@@ -12,7 +12,9 @@ pi5_bootloader="${PI5_BOOTLOADER:-true}"
 cm5_usb="${CM5_USB:-false}"
 lockdown_root="${LOCKDOWN_ROOT:-true}"
 
+set +u
 source /etc/profile
+set -u
 
 # Initialize pacman keyring and upgrade base system.
 pacman-key --init

@@ -10,7 +10,9 @@ git_user_name="${GIT_USER_NAME}"
 git_user_email="${GIT_USER_EMAIL}"
 lockdown_root="${LOCKDOWN_ROOT:-true}"
 
+set +u
 source /etc/profile
+set -u
 
 # Initialize keyring if needed and upgrade packages.
 pacman-key --init

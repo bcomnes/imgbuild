@@ -116,6 +116,12 @@ func main() {
 
 See full API docs on [PkgGoDev][pkg-go-dev-url].
 
+## Lineage
+
+`imgbuild` was extracted from [mkaczanowski/packer-plugin-builder-arm](https://github.com/mkaczanowski/packer-plugin-builder-arm) and [bcomnes/raspi-packer](https://github.com/bcomnes/raspi-packer) to replace HashiCorp Packer and Docker-based workflows with a single standalone Go binary and library.
+Its core image preparation pipeline—downloading and verifying upstream images, attaching loop devices, resizing partitions, mounting chroot virtual filesystems, registering cross-architecture `binfmt_misc`/QEMU interpreters, and running file and shell provisioners—is modeled on `packer-plugin-builder-arm`.
+Its configuration layering (`-var-file` host overlays), example bootstrap scripts, and first-boot utilities (`resizerootfs`, `mac-host`) originate from `raspi-packer`, expanded to support `x86_64`, `arm64`, and `armv7` images across both native Linux and an unprivileged macOS `Virtualization.framework` microVM.
+
 ## License
 
 MIT (see [LICENSE](./LICENSE) and [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md) for embedded runtime components).
