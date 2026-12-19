@@ -10,13 +10,18 @@ import (
 	"path/filepath"
 )
 
-const guestMountRoot = "/mnt/host"
+const (
+	guestMountRoot  = "/mnt/host"
+	guestSourceRoot = "/mnt/source"
+)
 
 // GuestJob is the serialized payload exchanged between the macOS host and the
 // ephemeral Linux microVM guest over VirtioFS.
 type GuestJob struct {
 	// Config is the resolved build configuration with paths rewritten to guest mount locations.
 	Config *Config `json:"config"`
+	// SourceArchive is the guest path to the rootfs tarball (under /mnt/source) when image.method="new".
+	SourceArchive string `json:"source_archive,omitempty"`
 	// NoQemu disables cross-architecture emulation inside the guest.
 	NoQemu bool `json:"no_qemu,omitempty"`
 	// GrowApplied reports whether the host grew the raw disk image before booting the VM.
@@ -35,7 +40,8 @@ type GuestStatus struct {
 
 // StageGuestJob copies all referenced provisioning files and scripts into stageDir,
 // rewrites their paths to /mnt/host/..., and writes job.json into stageDir.
-func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool) (string, error) {
+// When sourceArchiveName is non-empty (image.method="new"), GuestJob.SourceArchive is set to /mnt/source/<sourceArchiveName>.
+func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourceArchiveName ...string) (string, error) {
 	if cfg == nil {
 		return "", errors.New("config is nil")
 	}
@@ -46,9 +52,9 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool) (stri
 	guestCfg := cloneConfigForGuest(cfg)
 	guestCfg.BaseDir = guestMountRoot
 
-	// If the host did not grow the image, clear Expand flags so the guest does not
+	// If the host did not grow an existing image, clear Expand flags so the guest does not
 	// needlessly run parted/resize2fs on an unchanged disk.
-	if !growApplied {
+	if guestCfg.Image.Method != "new" && !growApplied {
 		for i := range guestCfg.Image.Partitions {
 			guestCfg.Image.Partitions[i].Expand = false
 		}
@@ -83,11 +89,17 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool) (stri
 		}
 	}
 
+	var guestSource string
+	if len(sourceArchiveName) > 0 && sourceArchiveName[0] != "" {
+		guestSource = filepath.ToSlash(filepath.Join(guestSourceRoot, sourceArchiveName[0]))
+	}
+
 	job := GuestJob{
-		Config:      guestCfg,
-		NoQemu:      noQemu,
-		GrowApplied: growApplied,
-		StatusFile:  "status.json",
+		Config:        guestCfg,
+		SourceArchive: guestSource,
+		NoQemu:        noQemu,
+		GrowApplied:   growApplied,
+		StatusFile:    "status.json",
 	}
 
 	data, err := json.MarshalIndent(job, "", "  ")
@@ -142,11 +154,12 @@ func RunGuest(ctx context.Context, jobPath string, opts GuestOptions) error {
 	}
 
 	runErr := RunLinuxPipeline(ctx, job.Config, LinuxPipelineOptions{
-		DirectDevice: device,
-		NoQemu:       job.NoQemu,
-		Runner:       opts.Runner,
-		Stdout:       opts.Stdout,
-		Stderr:       opts.Stderr,
+		DirectDevice:      device,
+		SourceArchivePath: job.SourceArchive,
+		NoQemu:            job.NoQemu,
+		Runner:            opts.Runner,
+		Stdout:            opts.Stdout,
+		Stderr:            opts.Stderr,
 	})
 
 	status := GuestStatus{OK: runErr == nil}

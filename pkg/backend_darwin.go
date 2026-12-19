@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 
@@ -50,7 +51,7 @@ func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, imagePath st
 	}
 
 	growApplied := false
-	if cfg.Image.SizeBytes > 0 {
+	if cfg.Image.Method != "new" && cfg.Image.SizeBytes > 0 {
 		growApplied, err = GrowImageFile(imagePath, cfg.Image.SizeBytes, opts.Stdout)
 		if err != nil {
 			return err
@@ -63,12 +64,22 @@ func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, imagePath st
 	}
 	defer os.RemoveAll(stageDir)
 
-	if _, err := StageGuestJob(cfg, stageDir, opts.NoQemu, growApplied); err != nil {
+	var sourceDir, sourceName string
+	if cfg.Image.Method == "new" && opts.SourceArchivePath != "" {
+		absSource, err := filepath.Abs(opts.SourceArchivePath)
+		if err != nil {
+			return fmt.Errorf("resolve source archive path: %w", err)
+		}
+		sourceDir = filepath.Dir(absSource)
+		sourceName = filepath.Base(absSource)
+	}
+
+	if _, err := StageGuestJob(cfg, stageDir, opts.NoQemu, growApplied, sourceName); err != nil {
 		return err
 	}
 
 	logf(opts.Stdout, "Booting ephemeral Linux microVM (%s) for %s\n", runtime.GOARCH, imagePath)
-	if err := b.runMicroVM(ctx, kernelPath, initramfsPath, imagePath, stageDir, opts.Stdout); err != nil {
+	if err := b.runMicroVM(ctx, kernelPath, initramfsPath, imagePath, stageDir, sourceDir, opts.Stdout); err != nil {
 		return err
 	}
 
@@ -111,7 +122,7 @@ func (b *DarwinBackend) resolveVMAssets(cacheDir string, opts BuildOptions) (ker
 	return bundle.KernelPath, bundle.InitramfsPath, nil
 }
 
-func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPath, imagePath, stageDir string, stdout io.Writer) error {
+func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPath, imagePath, stageDir, sourceDir string, stdout io.Writer) error {
 	bootLoader, err := vz.NewLinuxBootLoader(
 		kernelPath,
 		vz.WithInitrd(initramfsPath),
@@ -223,6 +234,27 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	}
 	hostFS.SetDirectoryShare(hostShare)
 	fsDevices := []vz.DirectorySharingDeviceConfiguration{hostFS}
+
+	// For image.method="new", expose the downloaded rootfs archive directory read-only at /mnt/source.
+	if sourceDir != "" {
+		srcShared, err := vz.NewSharedDirectory(sourceDir, true)
+		if err != nil {
+			_ = consoleW.Close()
+			return fmt.Errorf("create source shared directory: %w", err)
+		}
+		srcShare, err := vz.NewSingleDirectoryShare(srcShared)
+		if err != nil {
+			_ = consoleW.Close()
+			return fmt.Errorf("create source directory share: %w", err)
+		}
+		srcFS, err := vz.NewVirtioFileSystemDeviceConfiguration("source")
+		if err != nil {
+			_ = consoleW.Close()
+			return fmt.Errorf("create source VirtioFS device: %w", err)
+		}
+		srcFS.SetDirectoryShare(srcShare)
+		fsDevices = append(fsDevices, srcFS)
+	}
 
 	// On Apple Silicon, share Rosetta 2 for fast x86_64 Linux binary translation when installed.
 	if runtime.GOARCH == "arm64" && vz.LinuxRosettaDirectoryShareAvailability() == vz.LinuxRosettaAvailabilityInstalled {

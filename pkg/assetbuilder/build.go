@@ -105,6 +105,8 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 		"e2fsprogs",
 		"e2fsprogs-extra",
 		"sgdisk",
+		"sfdisk",
+		"libarchive-tools",
 		"iproute2-minimal",
 		"kmod",
 		"parted",

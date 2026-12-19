@@ -17,6 +17,8 @@ type LinuxPipelineOptions struct {
 	// DirectDevice, when non-empty, operates directly on an existing kernel block device (e.g. /dev/vda)
 	// instead of attaching ImagePath with losetup.
 	DirectDevice string
+	// SourceArchivePath is the rootfs archive path used when cfg.Image.Method == "new".
+	SourceArchivePath string
 	// HostArch overrides runtime.GOARCH for testing.
 	HostArch string
 	// BinfmtDir overrides /proc/sys/fs/binfmt_misc for testing.
@@ -68,8 +70,25 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 
 	var steps []Step
 
-	// Step 1: Optional grow + partition expansion (file-based for native Linux; device-based for direct /dev/vda).
-	if cfg.Image.SizeBytes > 0 && opts.DirectDevice == "" {
+	// Step 1: Partition new image, OR optionally grow and expand an existing image.
+	if cfg.Image.Method == "new" {
+		steps = append(steps, Step{
+			Name: "Partition disk image",
+			Run: func(ctx context.Context) error {
+				target := opts.ImagePath
+				if opts.DirectDevice != "" {
+					target = opts.DirectDevice
+				}
+				if err := PartitionDisk(ctx, runner, target, cfg.Image.PartitionTable, cfg.Image.Partitions, opts.Stdout); err != nil {
+					return err
+				}
+				if opts.DirectDevice != "" {
+					_, _ = runner.Run(ctx, CmdSpec{Name: "partprobe", Args: []string{opts.DirectDevice}})
+				}
+				return nil
+			},
+		})
+	} else if cfg.Image.SizeBytes > 0 && opts.DirectDevice == "" {
 		steps = append(steps, Step{
 			Name: "Resize image and partition",
 			Run: func(ctx context.Context) error {
@@ -130,8 +149,15 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 		},
 	})
 
-	// Step 3: Resize ext filesystem if a partition was expanded.
-	if expandIndex > 0 {
+	// Step 3: Format partitions for new images, OR resize expanded ext filesystem for existing images.
+	if cfg.Image.Method == "new" {
+		steps = append(steps, Step{
+			Name: "Format partitions",
+			Run: func(ctx context.Context) error {
+				return FormatPartitions(ctx, runner, dev, cfg.Image.Partitions, opts.Stdout)
+			},
+		})
+	} else if expandIndex > 0 {
 		steps = append(steps, Step{
 			Name: "Resize expanded filesystem",
 			Run: func(ctx context.Context) error {
@@ -169,6 +195,16 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 			return UnmountPartitions(context.Background(), runner, mountedParts, rmRoot, opts.Stdout)
 		},
 	})
+
+	// Step 4b: Populate mounted filesystem from rootfs archive when building a new image.
+	if cfg.Image.Method == "new" {
+		steps = append(steps, Step{
+			Name: "Unpack rootfs archive",
+			Run: func(ctx context.Context) error {
+				return UnpackRootfs(ctx, runner, opts.SourceArchivePath, rootDir, cfg.Source.UnarchiveCmd, opts.Stdout)
+			},
+		})
+	}
 
 	// Step 5: Optional pre-chroot host setup commands.
 	if len(cfg.HostSetup) > 0 {

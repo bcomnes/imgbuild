@@ -477,6 +477,9 @@ func ExtractImage(ctx context.Context, archivePath, destPath string, unarchiveCm
 	case strings.HasSuffix(lower, ".img") || strings.HasSuffix(lower, ".raw"):
 		logf(log, "Copying raw image %s -> %s\n", archivePath, destPath)
 		return copyFileAtomic(archivePath, destPath)
+	case strings.HasSuffix(lower, ".qcow2"):
+		logf(log, "Converting QCOW2 image %s -> %s\n", archivePath, destPath)
+		return ExtractQCOW2(archivePath, destPath)
 	case strings.HasSuffix(lower, ".gz") && !strings.HasSuffix(lower, ".tar.gz"):
 		logf(log, "Decompressing gzip image %s -> %s\n", archivePath, destPath)
 		return extractGzip(archivePath, destPath)

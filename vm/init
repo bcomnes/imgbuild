@@ -10,7 +10,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
-mkdir -p /dev/pts /run /tmp /mnt/host /mnt/rosetta
+mkdir -p /dev/pts /run /tmp /mnt/host /mnt/source /mnt/rosetta
 mount -t devpts devpts /dev/pts
 
 # Load VirtIO, filesystem, and binfmt_misc modules if built as modules.
@@ -46,14 +46,16 @@ if [ -x /usr/bin/qemu-arm-static ]; then
 	echo ':qemu-arm:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-arm-static:F' > /proc/sys/fs/binfmt_misc/register || true
 fi
 
-# Mount the VirtioFS staging share from the macOS host.
+# Mount the VirtioFS staging share (and optional read-only source archive share) from the macOS host.
 mount -t virtiofs host /mnt/host
+mount -t virtiofs source /mnt/source 2>/dev/null || true
 
 # Run the imgbuild guest customization job against /dev/vda.
 STATUS=0
 /usr/local/bin/imgbuild --internal-guest -device /dev/vda /mnt/host/job.json || STATUS=$?
 
 sync
+umount /mnt/source 2>/dev/null || true
 umount /mnt/host || true
 poweroff -f
 exit "$STATUS"

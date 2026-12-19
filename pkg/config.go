@@ -51,29 +51,45 @@ type SourceConfig struct {
 	UnarchiveCmd []string `json:"unarchive_cmd,omitempty"`
 }
 
-// ImageConfig describes the target disk image and its existing partitions.
+// ImageConfig describes the target disk image and its partitions.
 type ImageConfig struct {
+	// Method selects the image preparation strategy: "existing" (default, customize a
+	// downloaded .img/.raw/.qcow2 disk image) or "new" (create/partition/format a fresh
+	// image and populate it from a rootfs tarball such as Arch Linux ARM).
+	Method string `json:"method,omitempty"`
 	// Path is the destination path for the customized raw image file.
 	Path string `json:"path"`
-	// Size optionally resizes the raw disk image (e.g. "4G", "6GiB") before provisioning.
+	// Size sets the raw image size (required for method="new"; optional resize target for method="existing").
 	Size string `json:"size,omitempty"`
 	// SizeBytes is the parsed byte size from Size.
 	SizeBytes uint64 `json:"-"`
+	// PartitionTable sets the partition table type for method="new": "dos" (default) or "gpt".
+	PartitionTable string `json:"partition_table,omitempty"`
 	// MountPath overrides the temporary root mount directory used during provisioning.
 	MountPath string `json:"mount_path,omitempty"`
-	// Partitions lists existing image partitions to mount (and optionally expand).
+	// Partitions lists image partitions to mount (and create/format for method="new", or expand for method="existing").
 	Partitions []Partition `json:"partitions"`
 }
 
-// Partition describes an existing partition on the disk image.
+// Partition describes a partition on the disk image.
 type Partition struct {
 	// Index is the 1-based partition number on the disk image.
 	Index int `json:"index"`
-	// Name is an optional descriptive label for logging.
+	// Name is an optional descriptive label (used as GPT partition name for method="new").
 	Name string `json:"name,omitempty"`
+	// Type sets the partition type for method="new" (e.g. "b", "83" for dos; "EF00", "8300" for gpt).
+	Type string `json:"type,omitempty"`
+	// StartSector optionally sets the starting sector for method="new".
+	StartSector int `json:"start_sector,omitempty"`
+	// Size sets the partition size for method="new" (e.g. "256M", or "0" for remaining space).
+	Size string `json:"size,omitempty"`
+	// Filesystem sets the filesystem to format with mkfs.<filesystem> for method="new" (e.g. "vfat", "ext4").
+	Filesystem string `json:"filesystem,omitempty"`
+	// FilesystemOptions specifies extra flags passed to mkfs.<filesystem> for method="new".
+	FilesystemOptions []string `json:"filesystem_options,omitempty"`
 	// Mountpoint is the mount path inside the chroot (e.g. "/" or "/boot/firmware").
 	Mountpoint string `json:"mountpoint,omitempty"`
-	// Expand marks this partition to be expanded to fill grown image space before resizing its filesystem.
+	// Expand marks this partition to be expanded to fill grown image space (method="existing").
 	Expand bool `json:"expand,omitempty"`
 	// MountOptions specifies optional mount -o options for this partition.
 	MountOptions []string `json:"mount_options,omitempty"`
@@ -220,8 +236,14 @@ func LoadConfig(path string, opts LoadOptions) (*Config, error) {
 
 func normalizeConfig(cfg *Config) error {
 	cfg.Source.ChecksumType = strings.ToLower(strings.TrimSpace(cfg.Source.ChecksumType))
+	cfg.Image.Method = strings.ToLower(strings.TrimSpace(cfg.Image.Method))
+	cfg.Image.PartitionTable = strings.ToLower(strings.TrimSpace(cfg.Image.PartitionTable))
 	cfg.Output.Compress = strings.ToLower(strings.TrimSpace(cfg.Output.Compress))
 	cfg.Output.Checksum = strings.ToLower(strings.TrimSpace(cfg.Output.Checksum))
+
+	if cfg.Image.Method == "new" && cfg.Image.PartitionTable == "" {
+		cfg.Image.PartitionTable = "dos"
+	}
 
 	if cfg.Image.Size != "" {
 		n, err := ParseSize(cfg.Image.Size)
@@ -278,6 +300,23 @@ func Validate(cfg *Config) error {
 		errs = append(errs, errors.New("image.path must be set"))
 	}
 
+	switch cfg.Image.Method {
+	case "", "existing", "new":
+	default:
+		errs = append(errs, fmt.Errorf("unsupported image.method %q (supported: existing, new)", cfg.Image.Method))
+	}
+
+	if cfg.Image.Method == "new" {
+		if cfg.Image.Size == "" {
+			errs = append(errs, errors.New("image.size must be set when image.method is \"new\""))
+		}
+		switch cfg.Image.PartitionTable {
+		case "", "dos", "gpt":
+		default:
+			errs = append(errs, fmt.Errorf("unsupported image.partition_table %q (supported: dos, gpt)", cfg.Image.PartitionTable))
+		}
+	}
+
 	if cfg.Image.Size != "" {
 		if cfg.Image.SizeBytes == 0 {
 			n, err := ParseSize(cfg.Image.Size)
@@ -324,7 +363,18 @@ func Validate(cfg *Config) error {
 		}
 
 		if p.Expand {
+			if cfg.Image.Method == "new" {
+				errs = append(errs, fmt.Errorf("image.partitions[%d].expand is only valid for existing images", i))
+			}
 			expandCount++
+		}
+		if cfg.Image.Method == "new" {
+			if strings.TrimSpace(p.Type) == "" {
+				errs = append(errs, fmt.Errorf("image.partitions[%d].type must be set when image.method is \"new\"", i))
+			}
+			if strings.TrimSpace(p.Filesystem) == "" {
+				errs = append(errs, fmt.Errorf("image.partitions[%d].filesystem must be set when image.method is \"new\"", i))
+			}
 		}
 	}
 
@@ -457,8 +507,10 @@ func expandConfig(cfg *Config, vars map[string]string) error {
 		&cfg.Source.ChecksumURL,
 		&cfg.Source.ChecksumType,
 		&cfg.Source.UserAgent,
+		&cfg.Image.Method,
 		&cfg.Image.Path,
 		&cfg.Image.Size,
+		&cfg.Image.PartitionTable,
 		&cfg.Image.MountPath,
 		&cfg.Qemu.Binary,
 		&cfg.Qemu.Destination,
@@ -475,10 +527,12 @@ func expandConfig(cfg *Config, vars map[string]string) error {
 
 	for i := range cfg.Image.Partitions {
 		p := &cfg.Image.Partitions[i]
-		if err := expand(&p.Name); err != nil {
-			return err
+		for _, field := range []*string{&p.Name, &p.Type, &p.Size, &p.Filesystem, &p.Mountpoint} {
+			if err := expand(field); err != nil {
+				return err
+			}
 		}
-		if err := expand(&p.Mountpoint); err != nil {
+		if err := expandSlice(p.FilesystemOptions); err != nil {
 			return err
 		}
 		if err := expandSlice(p.MountOptions); err != nil {

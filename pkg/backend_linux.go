@@ -60,6 +60,7 @@ func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, imagePath str
 
 	return RunLinuxPipeline(ctx, cfg, LinuxPipelineOptions{
 		ImagePath:         imagePath,
+		SourceArchivePath: opts.SourceArchivePath,
 		CacheDir:          cacheDir,
 		NoQemu:            opts.NoQemu,
 		EmulationProvider: provider,
@@ -71,7 +72,17 @@ func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, imagePath str
 
 func checkLinuxHostTools(runner CommandRunner, cfg *Config) error {
 	required := []string{"losetup", "mount", "umount", "chroot"}
-	if expandIdx, _ := FindExpandablePartition(cfg.Image.Partitions); expandIdx > 0 {
+	if cfg.Image.Method == "new" {
+		required = append(required, "sgdisk")
+		if cfg.Image.PartitionTable == "" || cfg.Image.PartitionTable == "dos" {
+			required = append(required, "sfdisk")
+		}
+		for _, p := range cfg.Image.Partitions {
+			if p.Filesystem != "" {
+				required = append(required, "mkfs."+p.Filesystem)
+			}
+		}
+	} else if expandIdx, _ := FindExpandablePartition(cfg.Image.Partitions); expandIdx > 0 {
 		required = append(required, "parted", "e2fsck", "resize2fs")
 	}
 	for _, bin := range required {

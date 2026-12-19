@@ -18,6 +18,8 @@ type BuildOptions struct {
 	VMKernel string
 	// VMInitramfs overrides the embedded macOS microVM initramfs path.
 	VMInitramfs string
+	// SourceArchivePath is populated internally for image.method="new" builds with the downloaded rootfs tarball path.
+	SourceArchivePath string
 	// HTTPClient optionally overrides the HTTP client used for downloads.
 	HTTPClient *http.Client
 	// Runner optionally overrides external OS command execution.
@@ -98,8 +100,15 @@ func Build(ctx context.Context, cfg *Config, opts BuildOptions) (*BuildResult, e
 	}
 
 	imagePath := ResolvePath(cfg.BaseDir, cfg.Image.Path)
-	if err := ExtractImage(ctx, sourcePath, imagePath, cfg.Source.UnarchiveCmd, opts.Runner, opts.Stdout); err != nil {
-		return nil, fmt.Errorf("extract base image: %w", err)
+	if cfg.Image.Method == "new" {
+		if err := CreateSparseImage(imagePath, cfg.Image.SizeBytes, opts.Stdout); err != nil {
+			return nil, fmt.Errorf("create base image: %w", err)
+		}
+		opts.SourceArchivePath = sourcePath
+	} else {
+		if err := ExtractImage(ctx, sourcePath, imagePath, cfg.Source.UnarchiveCmd, opts.Runner, opts.Stdout); err != nil {
+			return nil, fmt.Errorf("extract base image: %w", err)
+		}
 	}
 
 	if err := backend.Customize(ctx, cfg, imagePath, opts); err != nil {
