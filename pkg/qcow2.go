@@ -2,13 +2,26 @@ package imgbuild
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/lima-vm/go-qcow2reader"
 	"github.com/lima-vm/go-qcow2reader/convert"
 	"github.com/lima-vm/go-qcow2reader/image/qcow2"
 )
+
+func init() {
+	// Register pure-Go zstd cluster decompression for QCOW2 v3 images compressed with zstd.
+	qcow2.SetDecompressor(qcow2.CompressionTypeZstd, func(r io.Reader) (io.ReadCloser, error) {
+		dec, err := zstd.NewReader(r)
+		if err != nil {
+			return nil, err
+		}
+		return dec.IOReadCloser(), nil
+	})
+}
 
 // ExtractQCOW2 converts a QCOW2 disk image at srcPath into a sparse raw disk image at dstPath
 // using github.com/lima-vm/go-qcow2reader.

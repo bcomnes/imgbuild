@@ -6,7 +6,9 @@ tool github.com/bcomnes/goversion/v2
 
 require (
 	github.com/Code-Hex/vz/v3 v3.8.0
+	github.com/klauspost/compress v1.21.0
 	github.com/lima-vm/go-qcow2reader v0.8.0
+	github.com/ulikunitz/xz v0.5.18
 )
 
 require (

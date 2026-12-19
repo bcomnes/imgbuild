@@ -14,6 +14,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/ulikunitz/xz"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -206,6 +209,54 @@ func TestExtractImageFormats(t *testing.T) {
 		got, err := os.ReadFile(dst)
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("extracted gz = %q, err = %v", got, err)
+		}
+	})
+
+	t.Run("xz", func(t *testing.T) {
+		src := filepath.Join(dir, "in.img.xz")
+		dst := filepath.Join(dir, "out-xz.img")
+		var buf bytes.Buffer
+		xw, err := xz.NewWriter(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = xw.Write(want)
+		if err := xw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(src, buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := ExtractImage(context.Background(), src, dst, nil, nil, nil); err != nil {
+			t.Fatalf("ExtractImage xz failed: %v", err)
+		}
+		got, err := os.ReadFile(dst)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("extracted xz = %q, err = %v", got, err)
+		}
+	})
+
+	t.Run("zstd", func(t *testing.T) {
+		src := filepath.Join(dir, "in.img.zst")
+		dst := filepath.Join(dir, "out-zst.img")
+		var buf bytes.Buffer
+		zw, err := zstd.NewWriter(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = zw.Write(want)
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(src, buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := ExtractImage(context.Background(), src, dst, nil, nil, nil); err != nil {
+			t.Fatalf("ExtractImage zst failed: %v", err)
+		}
+		got, err := os.ReadFile(dst)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("extracted zst = %q, err = %v", got, err)
 		}
 	})
 

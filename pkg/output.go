@@ -7,6 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/ulikunitz/xz"
 )
 
 // PackageOutput applies optional post-unmount compression and checksum generation to rawImagePath.
@@ -33,8 +36,15 @@ func PackageOutput(ctx context.Context, runner CommandRunner, rawImagePath strin
 	case "xz":
 		dst := rawImagePath + ".xz"
 		logf(log, "Compressing %s -> %s\n", rawImagePath, dst)
-		if err := compressStreamCmd(ctx, runner, "xz", []string{"-T0", "-c", rawImagePath}, dst); err != nil {
+		if err := compressXZ(rawImagePath, dst); err != nil {
 			return nil, fmt.Errorf("compress xz: %w", err)
+		}
+		res.OutputPath = dst
+	case "zst":
+		dst := rawImagePath + ".zst"
+		logf(log, "Compressing %s -> %s\n", rawImagePath, dst)
+		if err := compressZstd(rawImagePath, dst); err != nil {
+			return nil, fmt.Errorf("compress zstd: %w", err)
 		}
 		res.OutputPath = dst
 	case "tar.gz":
@@ -120,8 +130,14 @@ func compressGzip(srcPath, dstPath string) error {
 	return nil
 }
 
-func compressStreamCmd(ctx context.Context, runner CommandRunner, name string, args []string, dstPath string) error {
-	tmp, err := os.CreateTemp(filepath.Dir(dstPath), ".imgbuild-cmp-*")
+func compressXZ(srcPath, dstPath string) error {
+	in, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	tmp, err := os.CreateTemp(filepath.Dir(dstPath), ".imgbuild-xz-*")
 	if err != nil {
 		return err
 	}
@@ -133,19 +149,72 @@ func compressStreamCmd(ctx context.Context, runner CommandRunner, name string, a
 		}
 	}()
 
-	_, err = runner.Run(ctx, CmdSpec{
-		Name:   name,
-		Args:   args,
-		Stdout: tmp,
-	})
-	closeErr := tmp.Close()
+	xw, err := xz.NewWriter(tmp)
+	if err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := io.Copy(xw, in); err != nil {
+		_ = xw.Close()
+		_ = tmp.Close()
+		return err
+	}
+	if err := xw.Close(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func compressZstd(srcPath, dstPath string) error {
+	in, err := os.Open(srcPath)
 	if err != nil {
 		return err
 	}
-	if closeErr != nil {
-		return closeErr
+	defer in.Close()
+
+	tmp, err := os.CreateTemp(filepath.Dir(dstPath), ".imgbuild-zst-*")
+	if err != nil {
+		return err
 	}
-	if err := os.Chmod(tmpPath, 0o644); err != nil {
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	zw, err := zstd.NewWriter(tmp)
+	if err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := io.Copy(zw, in); err != nil {
+		_ = zw.Close()
+		_ = tmp.Close()
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
 		return err
 	}
 	if err := os.Rename(tmpPath, dstPath); err != nil {

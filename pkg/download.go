@@ -19,6 +19,9 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/ulikunitz/xz"
 )
 
 // DownloadOptions configures base image fetching and caching.
@@ -488,10 +491,10 @@ func ExtractImage(ctx context.Context, archivePath, destPath string, unarchiveCm
 		return extractZip(archivePath, destPath)
 	case strings.HasSuffix(lower, ".xz"):
 		logf(log, "Decompressing xz image %s -> %s\n", archivePath, destPath)
-		return extractStreamCmd(ctx, runner, "xz", []string{"-dkc", archivePath}, destPath)
+		return extractXZ(archivePath, destPath)
 	case strings.HasSuffix(lower, ".zst") || strings.HasSuffix(lower, ".zstd"):
 		logf(log, "Decompressing zstd image %s -> %s\n", archivePath, destPath)
-		return extractStreamCmd(ctx, runner, "zstd", []string{"-dc", archivePath}, destPath)
+		return extractZstd(archivePath, destPath)
 	default:
 		return fmt.Errorf("unsupported archive extension for %q; specify source.unarchive_cmd", filepath.Base(archivePath))
 	}
@@ -625,39 +628,34 @@ func extractZip(archivePath, destPath string) error {
 	return writeReaderAtomic(destPath, rc, 0o644)
 }
 
-func extractStreamCmd(ctx context.Context, runner CommandRunner, name string, args []string, destPath string) error {
-	if runner == nil {
-		runner = OSCommandRunner{}
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(destPath), ".imgbuild-out-*")
+func extractXZ(archivePath, destPath string) error {
+	in, err := os.Open(archivePath)
 	if err != nil {
 		return err
 	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
+	defer in.Close()
 
-	_, err = runner.Run(ctx, CmdSpec{
-		Name:   name,
-		Args:   args,
-		Stdout: tmp,
-	})
-	closeErr := tmp.Close()
+	xr, err := xz.NewReader(in)
+	if err != nil {
+		return fmt.Errorf("open xz %s: %w", archivePath, err)
+	}
+	return writeReaderAtomic(destPath, xr, 0o644)
+}
+
+func extractZstd(archivePath, destPath string) error {
+	in, err := os.Open(archivePath)
 	if err != nil {
 		return err
 	}
-	if closeErr != nil {
-		return closeErr
+	defer in.Close()
+
+	zr, err := zstd.NewReader(in)
+	if err != nil {
+		return fmt.Errorf("open zstd %s: %w", archivePath, err)
 	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	defer zr.Close()
+
+	return writeReaderAtomic(destPath, zr, 0o644)
 }
 
 func interpolateCommand(cmd []string, vars map[string]string) []string {

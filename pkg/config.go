@@ -147,7 +147,7 @@ type ProvisionStep struct {
 
 // OutputConfig controls optional post-unmount compression and checksum generation.
 type OutputConfig struct {
-	// Compress selects post-unmount compression: "", "gz", "xz", or "tar.gz".
+	// Compress selects post-unmount compression: "", "gz", "xz", "zst", or "tar.gz".
 	Compress string `json:"compress,omitempty"`
 	// Checksum selects an optional checksum file to generate: "", "sha256", or "md5".
 	Checksum string `json:"checksum,omitempty"`
@@ -420,9 +420,9 @@ func Validate(cfg *Config) error {
 	}
 
 	switch cfg.Output.Compress {
-	case "", "gz", "xz", "tar.gz":
+	case "", "gz", "xz", "zst", "tar.gz":
 	default:
-		errs = append(errs, fmt.Errorf("unsupported output.compress %q (supported: gz, xz, tar.gz)", cfg.Output.Compress))
+		errs = append(errs, fmt.Errorf("unsupported output.compress %q (supported: gz, xz, zst, tar.gz)", cfg.Output.Compress))
 	}
 
 	switch cfg.Output.Checksum {

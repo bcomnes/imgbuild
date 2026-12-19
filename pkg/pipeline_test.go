@@ -267,6 +267,38 @@ func TestPackageOutputGzipAndChecksum(t *testing.T) {
 	}
 }
 
+func TestPackageOutputXZAndZstd(t *testing.T) {
+	payload := []byte("customized-disk-image-bytes-for-xz-and-zst")
+
+	for _, algo := range []string{"xz", "zst"} {
+		t.Run(algo, func(t *testing.T) {
+			dir := t.TempDir()
+			raw := filepath.Join(dir, "disk.img")
+			if err := os.WriteFile(raw, payload, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			res, err := PackageOutput(context.Background(), nil, raw, OutputConfig{
+				Compress: algo,
+				Checksum: "sha256",
+				KeepRaw:  false,
+			}, nil)
+			if err != nil {
+				t.Fatalf("PackageOutput(%s) failed: %v", algo, err)
+			}
+
+			roundTrip := filepath.Join(dir, "roundtrip.img")
+			if err := ExtractImage(context.Background(), res.OutputPath, roundTrip, nil, nil, nil); err != nil {
+				t.Fatalf("ExtractImage(%s) failed: %v", algo, err)
+			}
+			got, err := os.ReadFile(roundTrip)
+			if err != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("roundtrip = %q, err = %v", got, err)
+			}
+		})
+	}
+}
+
 func TestRunLinuxPipelineDirectDeviceEndToEnd(t *testing.T) {
 	rootMount := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(rootMount, "bin"), 0o755); err != nil {
