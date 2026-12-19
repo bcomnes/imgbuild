@@ -4,7 +4,10 @@ go 1.26.0
 
 tool github.com/bcomnes/goversion/v2
 
+require github.com/Code-Hex/vz/v3 v3.8.0
+
 require (
+	github.com/Code-Hex/go-infinity-channel v1.0.0 // indirect
 	github.com/bcomnes/goversion/v2 v2.5.2 // indirect
 	golang.org/x/mod v0.42.0 // indirect
 )

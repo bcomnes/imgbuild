@@ -2,7 +2,6 @@ package imgbuild
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -108,9 +107,4 @@ func Build(ctx context.Context, cfg *Config, opts BuildOptions) (*BuildResult, e
 	}
 
 	return PackageOutput(ctx, opts.Runner, imagePath, cfg.Output, opts.Stdout)
-}
-
-// RunGuest executes the customization job inside the ephemeral Linux microVM.
-func RunGuest(ctx context.Context, jobPath string, opts GuestOptions) error {
-	return errors.New("guest runner not yet implemented")
 }

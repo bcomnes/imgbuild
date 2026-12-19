@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/bcomnes/imgbuild/pkg/qemuassets"
 )
 
 // LinuxBackend customizes disk images natively on Linux using losetup, mount, and chroot.
@@ -18,7 +20,17 @@ type LinuxBackend struct {
 }
 
 func defaultBackend() Backend {
-	return &LinuxBackend{}
+	return &LinuxBackend{
+		EmulationProvider: defaultLinuxEmulationProvider,
+	}
+}
+
+func defaultLinuxEmulationProvider(targetArch, cacheDir string) (string, error) {
+	gz, ok := qemuassets.Embedded(targetArch)
+	if !ok {
+		return "", fmt.Errorf("no embedded QEMU binary for %s", targetArch)
+	}
+	return qemuassets.Materialize(targetArch, cacheDir, gz)
 }
 
 // Customize executes the Linux customization pipeline natively on imagePath.
@@ -41,11 +53,16 @@ func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, imagePath str
 		return err
 	}
 
+	provider := b.EmulationProvider
+	if provider == nil {
+		provider = defaultLinuxEmulationProvider
+	}
+
 	return RunLinuxPipeline(ctx, cfg, LinuxPipelineOptions{
 		ImagePath:         imagePath,
 		CacheDir:          cacheDir,
 		NoQemu:            opts.NoQemu,
-		EmulationProvider: b.EmulationProvider,
+		EmulationProvider: provider,
 		Runner:            runner,
 		Stdout:            opts.Stdout,
 		Stderr:            opts.Stderr,

@@ -2,3 +2,7 @@
 node_modules
 package-lock.json
 .claude
+/imgbuild
+/bin/
+pkg/vmassets/assets/
+pkg/qemuassets/assets/

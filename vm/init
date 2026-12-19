@@ -1,0 +1,56 @@
+#!/bin/sh
+# Minimal PID 1 init for the imgbuild ephemeral Linux microVM.
+set -eu
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /run /tmp /mnt/host /mnt/rosetta
+mount -t devpts devpts /dev/pts
+
+# Load VirtIO, filesystem, and binfmt_misc modules if built as modules.
+for mod in virtio_pci virtio_mmio virtio_blk virtio_net virtio_console virtiofs ext4 vfat nls_cp437 nls_iso8859-1 binfmt_misc; do
+	modprobe "$mod" 2>/dev/null || true
+done
+
+mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || true
+
+# Bring up loopback and VirtIO NAT networking via DHCP.
+ip link set lo up || true
+if [ -d /sys/class/net/eth0 ]; then
+	ip link set eth0 up
+	udhcpc -i eth0 -n -q -t 5 || true
+fi
+
+# Register Apple Rosetta 2 for x86_64 if shared by macOS Virtualization.framework,
+# otherwise fall back to static QEMU user-mode interpreters with the kernel :F flag.
+ARCH="$(uname -m)"
+if [ "$ARCH" = "aarch64" ]; then
+	if mount -t virtiofs rosetta /mnt/rosetta 2>/dev/null && [ -x /mnt/rosetta/rosetta ]; then
+		echo ':rosetta:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/mnt/rosetta/rosetta:OCF' > /proc/sys/fs/binfmt_misc/register || true
+	elif [ -x /usr/bin/qemu-x86_64-static ]; then
+		echo ':qemu-x86_64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-x86_64-static:F' > /proc/sys/fs/binfmt_misc/register || true
+	fi
+else
+	if [ -x /usr/bin/qemu-aarch64-static ]; then
+		echo ':qemu-aarch64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-aarch64-static:F' > /proc/sys/fs/binfmt_misc/register || true
+	fi
+fi
+
+if [ -x /usr/bin/qemu-arm-static ]; then
+	echo ':qemu-arm:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-arm-static:F' > /proc/sys/fs/binfmt_misc/register || true
+fi
+
+# Mount the VirtioFS staging share from the macOS host.
+mount -t virtiofs host /mnt/host
+
+# Run the imgbuild guest customization job against /dev/vda.
+STATUS=0
+/usr/local/bin/imgbuild --internal-guest -device /dev/vda /mnt/host/job.json || STATUS=$?
+
+sync
+umount /mnt/host || true
+poweroff -f
+exit "$STATUS"

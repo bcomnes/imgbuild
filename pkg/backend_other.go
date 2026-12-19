@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package imgbuild
 
@@ -15,5 +15,5 @@ func defaultBackend() Backend {
 }
 
 func (unsupportedBackend) Customize(_ context.Context, _ *Config, _ string, _ BuildOptions) error {
-	return fmt.Errorf("no default image customization backend implemented yet for %s/%s", runtime.GOOS, runtime.GOARCH)
+	return fmt.Errorf("unsupported platform %s/%s; imgbuild supports linux and darwin", runtime.GOOS, runtime.GOARCH)
 }
