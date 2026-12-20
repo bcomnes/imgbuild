@@ -22,9 +22,23 @@ brew install bcomnes/tap/imgbuild
 
 The Homebrew formula builds from the tagged source archive with embedded platform assets (the macOS microVM or Linux static QEMU interpreters) and applies the macOS `Virtualization.framework` entitlements automatically.
 
-### Prebuilt Release Binaries
+### Go Tool (Project-Pinned)
 
-Self-contained archives with embedded microVM / QEMU assets and SHA-256 checksums (`darwin-arm64`, `linux-amd64`, and `linux-arm64`) are published on [GitHub Releases](https://github.com/bcomnes/imgbuild/releases/latest).
+Pin `imgbuild` in a Go 1.24+ repository's `go.mod`:
+
+```console
+go get -tool github.com/bcomnes/imgbuild@latest
+go tool github.com/bcomnes/imgbuild validate imgbuild.json
+```
+
+On Linux (native architecture builds or with host `qemu-user-binfmt`), you can also build and invoke the pinned binary directly:
+
+```console
+go build -o ./imgbuild github.com/bcomnes/imgbuild
+sudo -E ./imgbuild build imgbuild.json
+```
+
+For macOS builds, install via Homebrew or build with `make assets && make build-embedded` so the embedded microVM and `Virtualization.framework` entitlements are included.
 
 ### From Source (Go)
 

@@ -28,8 +28,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,59 +48,3 @@ jobs:
           new-version: ${{ inputs.new-version }}
           github-token: ${{ github.token }}
           pre-publish: make all
-
-      - name: Determine published tag
-        id: tag
-        run: ./scripts/release-tag.sh
-
-  upload-binaries:
-    needs: release
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-latest
-            goos: darwin
-            goarch: arm64
-            cgo: "1"
-            asset_target: assets-vm-arm64
-          - runner: ubuntu-latest
-            goos: linux
-            goarch: amd64
-            cgo: "0"
-            asset_target: assets-qemu-amd64
-          - runner: ubuntu-latest
-            goos: linux
-            goarch: arm64
-            cgo: "0"
-            asset_target: assets-qemu-arm64
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release.outputs.tag }}
-          persist-credentials: false
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          check-latest: true
-
-      - name: Build embedded assets and standalone binary
-        env:
-          ASSET_TARGET: ${{ matrix.asset_target }}
-          TARGET_GOOS: ${{ matrix.goos }}
-          TARGET_GOARCH: ${{ matrix.goarch }}
-          TARGET_CGO: ${{ matrix.cgo }}
-          RELEASE_TAG: ${{ needs.release.outputs.tag }}
-        run: ./scripts/build-release-archive.sh
-
-      - name: Upload binary archive to GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.release.outputs.tag }}
-          TARGET_GOOS: ${{ matrix.goos }}
-          TARGET_GOARCH: ${{ matrix.goarch }}
-        run: ./scripts/upload-release-archive.sh
