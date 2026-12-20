@@ -10,17 +10,17 @@
 [pkg-go-dev-url]: https://pkg.go.dev/github.com/bcomnes/imgbuild/pkg
 
 Standalone Go CLI and library for downloading existing flashable Linux disk images (`x86_64`, `arm64`, and `armv7`), customizing them offline inside a Linux chroot, and saving ready-to-flash copies with optional compression and checksums.
-Works natively on **Linux** and inside a self-contained **macOS** Linux microVM powered by Apple `Virtualization.framework` (no Docker, Lima, Homebrew QEMU, or `sudo` needed on macOS).
+Works natively on **Linux** and inside a self-contained **macOS** Linux microVM powered by Apple [`Virtualization.framework`](https://developer.apple.com/documentation/virtualization) (no [Docker](https://www.docker.com/), [Lima](https://lima-vm.io/), Homebrew [QEMU](https://www.qemu.org/), or `sudo` needed on macOS).
 
 ## Install
 
-### Homebrew (macOS & Linux)
+### [Homebrew](https://brew.sh/) (macOS & Linux)
 
 ```console
 brew install bcomnes/tap/imgbuild
 ```
 
-The Homebrew formula builds from the tagged source archive with embedded platform assets (the macOS microVM or Linux static QEMU interpreters) and applies the macOS `Virtualization.framework` entitlements automatically.
+The [Homebrew formula](https://github.com/bcomnes/homebrew-tap/blob/master/Formula/imgbuild.rb) builds from the tagged source archive with embedded platform assets (the macOS microVM or Linux static QEMU interpreters) and applies the macOS [`Virtualization.framework`](https://developer.apple.com/documentation/virtualization) entitlements automatically.
 
 ### Go Tool (Project-Pinned)
 
@@ -69,7 +69,7 @@ sudo imgbuild build -var-file hosts/pi5.json imgbuild.json
 imgbuild version
 ```
 
-See [examples/](./examples) for minimal configurations for Arch Linux (`x86_64`), Arch Linux ARM for Raspberry Pi 5 / CM5 (`arm64`), and Alpine Linux ARM (`arm64`).
+See [examples/](./examples) for minimal configurations for [Arch Linux](https://archlinux.org/) (`x86_64`), [Arch Linux ARM](https://archlinuxarm.org/) for [Raspberry Pi 5 / CM5](https://www.raspberrypi.com/) (`arm64`), and [Alpine Linux](https://www.alpinelinux.org/) ARM (`arm64`).
 For a full real-world image repository with host profiles, first-boot helpers, and GitHub Actions artifact builds, see [bcomnes/brets-os-images](https://github.com/bcomnes/brets-os-images).
 
 ### Example Configuration (`imgbuild.json`)
@@ -176,26 +176,34 @@ flowchart TD
 
 ### Linux
 
-On Linux, `imgbuild` runs the customization pipeline directly on the host (requiring `sudo` or `CAP_SYS_ADMIN` for loop devices, mounts, and `chroot`).
-First, it downloads and caches the upstream image, verifies its checksum, and extracts `.gz`, `.xz`, `.zst`, `.zip`, or `.qcow2` inputs into a raw `.img` file in pure Go (or creates a sparse `.img` file when `image.method` is `"new"`).
-Next, it attaches the raw image with `losetup --find --partscan --show`, waits for `udevadm settle` and openable partition nodes (falling back to `partprobe` and `kpartx` when loop partition nodes are unavailable, such as in containers), and either resizes an existing partition (`sgdisk -e`, `parted`, `e2fsck`, `resize2fs`) or partitions and formats a new disk (`sfdisk`/`sgdisk`, `mkfs.*`).
-It then mounts the target partitions, bind-mounts `/dev`, `/dev/pts`, `/proc`, `binfmt_misc`, and `/sys`, temporarily installs the host's `/etc/resolv.conf` (preserving symlinks), and inspects an ELF binary in the rootfs to detect the target architecture.
-If the image architecture differs from the host, `imgbuild` checks `/proc/sys/fs/binfmt_misc` (mounting it if needed) and automatically extracts and registers its embedded static `qemu-*-static` interpreter with the kernel `:F` flag so chroot execution works without copying QEMU into the target image.
-Finally, it copies provisioned files and runs each shell script inside `chroot`, tears everything down in strict LIFO order even on failure or `SIGINT`, and optionally compresses and hashes the finished image.
+On Linux, `imgbuild` customizes the disk image directly on the host using standard kernel features (`sudo` or `CAP_SYS_ADMIN` is required for loop devices, mounts, and `chroot`).
+
+1. **Fetch & unpack**: Downloads and caches the source image, verifies its checksum, and extracts `.gz`, `.xz`, `.zst`, `.zip`, or [QCOW2](https://www.qemu.org/docs/master/interop/qcow2.html) files to a raw `.img` in pure Go (or creates a sparse `.img` when `image.method` is `"new"`).
+2. **Attach & resize**: Maps the raw image with `losetup --find --partscan --show` and waits for `udevadm settle` so partition nodes are ready (falling back to `partprobe` and `kpartx` inside containers).
+   Depending on your config, it either expands an existing partition (`sgdisk`, `parted`, `e2fsck`, `resize2fs`) or partitions and formats a new disk (`sfdisk`/`sgdisk`, `mkfs.*`).
+3. **Prepare the chroot**: Mounts the target partitions along with `/dev`, `/dev/pts`, `/proc`, [`binfmt_misc`](https://docs.kernel.org/admin-guide/binfmt-misc.html), and `/sys`, and temporarily wires up the host's `/etc/resolv.conf` (restoring the original file or symlink afterward).
+4. **Auto-emulate if cross-arch**: Reads an ELF binary inside the image to detect its architecture.
+   If it differs from the host, `imgbuild` automatically extracts and registers its embedded static [QEMU user-mode](https://www.qemu.org/docs/master/user/main.html) binary (`qemu-*-static`) with [`binfmt_misc`](https://docs.kernel.org/admin-guide/binfmt-misc.html) (`:F`), so ARM images build on `x86_64` hosts (and vice versa) with zero host QEMU setup.
+5. **Provision & package**: Copies files and runs your shell scripts inside `chroot`, tears down every mount in strict reverse (LIFO) order even on error or `Ctrl-C`, and optionally compresses and checksums the output image.
 
 ### macOS
 
-On macOS, `imgbuild` requires no `sudo`, Docker, Lima, or Homebrew QEMU.
-It performs the same host-side download, checksum verification, pure-Go extraction, and optional file growth, then stages the resolved job JSON and referenced provision files into a temporary directory shared over VirtioFS.
-Using Apple's `Virtualization.framework` (via `github.com/Code-Hex/vz/v3` and the `com.apple.security.virtualization` entitlement), `imgbuild` materializes its embedded Alpine Linux kernel and `initramfs` into the cache directory and boots a minimal, ephemeral Linux microVM with the raw `.img` attached directly as a VirtIO block device (`/dev/vda`), VirtIO NAT networking, VirtIO entropy, and a live serial console (`hvc0`).
-Inside the microVM, PID 1 (`vm/init`) loads filesystem modules (`ext4`, `btrfs`, `xfs`, `vfat`), brings up DHCP networking, registers Apple Rosetta 2 for `x86_64` guests on Apple Silicon (falling back to embedded static QEMU for `armv7` or Intel hosts), and runs the exact same Linux `imgbuild` pipeline directly against `/dev/vda`.
-When provisioning finishes, the guest syncs, unmounts everything cleanly, writes its structured result status to VirtioFS, and powers off immediately, after which the macOS host compresses and checksums the customized image.
+On macOS, `imgbuild` works completely unprivileged—no `sudo`, [Docker](https://www.docker.com/), [Lima](https://lima-vm.io/), or Homebrew [QEMU](https://www.qemu.org/) required.
+
+1. **Prepare on the host**: Runs the same pure-Go download, checksum verification, extraction, and optional image growth directly on macOS, then copies your provision files and job config into a temporary staging folder.
+2. **Boot an ephemeral microVM**: Materializes its embedded [Alpine Linux](https://www.alpinelinux.org/) kernel and `initramfs` and boots a tiny Linux microVM via Apple's [`Virtualization.framework`](https://developer.apple.com/documentation/virtualization) (using [`Code-Hex/vz`](https://github.com/Code-Hex/vz) and the [`com.apple.security.virtualization`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.virtualization) entitlement).
+   The raw `.img` is attached directly as `/dev/vda`, your staged files are shared over [VirtioFS](https://virtio-fs.gitlab.io/), and the guest gets VirtIO NAT networking, entropy, and a live serial console.
+3. **Run the same Linux pipeline**: Inside the VM, PID 1 loads filesystem drivers (`ext4`, `btrfs`, `xfs`, `vfat`), configures DHCP, and enables [Apple Rosetta 2 for Linux](https://developer.apple.com/documentation/virtualization/running-intel-binaries-in-linux-vms-with-rosetta) for `x86_64` images on Apple Silicon (or embedded static QEMU for `armv7` and Intel Macs).
+   It then runs the exact same Linux customization pipeline directly against `/dev/vda`.
+4. **Power off & package**: Once provisioning finishes, the guest syncs, unmounts cleanly, writes its result status back over [VirtioFS](https://virtio-fs.gitlab.io/), and shuts down immediately.
+   Back on macOS, `imgbuild` optionally compresses and checksums the finished image.
 
 ## Lineage
 
-`imgbuild` was extracted from [mkaczanowski/packer-plugin-builder-arm](https://github.com/mkaczanowski/packer-plugin-builder-arm) and [bcomnes/raspi-packer](https://github.com/bcomnes/raspi-packer) to replace HashiCorp Packer and Docker-based workflows with a single standalone Go binary and library.
-Its core image preparation pipeline—downloading and verifying upstream images, attaching loop devices, resizing partitions, mounting chroot virtual filesystems, registering cross-architecture `binfmt_misc`/QEMU interpreters, and running file and shell provisioners—is modeled on `packer-plugin-builder-arm`.
-Its configuration layering (`-var-file` host overlays), example bootstrap scripts, and first-boot utilities (`resizerootfs`, `mac-host`) originate from `raspi-packer`, expanded to support `x86_64`, `arm64`, and `armv7` images across both native Linux and an unprivileged macOS `Virtualization.framework` microVM.
+`imgbuild` grew out of two earlier projects to replace [HashiCorp Packer](https://developer.hashicorp.com/packer) and [Docker](https://www.docker.com/)-based image builds with a single standalone Go binary and library:
+
+- **[mkaczanowski/packer-plugin-builder-arm](https://github.com/mkaczanowski/packer-plugin-builder-arm)**: Inspired the core Linux customization pipeline—downloading and verifying images, loop-mounting partitions, resizing filesystems, registering `binfmt_misc`/QEMU interpreters, and running file and shell provisioners in a chroot.
+- **[bcomnes/raspi-packer](https://github.com/bcomnes/raspi-packer)**: Originated the layered `-var-file` host overlays, bootstrap workflows, and first-boot helpers, expanded here to support `x86_64`, `arm64`, and `armv7` images on both native Linux and an unprivileged macOS microVM.
 
 ## License
 
