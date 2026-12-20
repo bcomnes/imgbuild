@@ -12,6 +12,20 @@ Works natively on **Linux** and inside a self-contained **macOS** Linux microVM 
 
 ## Install
 
+### Homebrew (macOS & Linux)
+
+```console
+brew install bcomnes/tap/imgbuild
+```
+
+The Homebrew formula builds from the tagged source archive with embedded platform assets (the macOS microVM or Linux static QEMU interpreters) and applies the macOS `Virtualization.framework` entitlements automatically.
+
+### Prebuilt Release Binaries
+
+Self-contained archives with embedded microVM / QEMU assets and SHA-256 checksums (`darwin-arm64`, `linux-amd64`, and `linux-arm64`) are published on [GitHub Releases](https://github.com/bcomnes/imgbuild/releases/latest).
+
+### From Source (Go)
+
 ```console
 go install github.com/bcomnes/imgbuild@latest
 ```
