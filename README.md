@@ -147,6 +147,50 @@ func main() {
 
 See full API docs on [PkgGoDev][pkg-go-dev-url].
 
+## How It Works
+
+Every `imgbuild` run starts and finishes on the host in pure Go, while the Linux filesystem manipulation and chroot provisioning happen natively on Linux or inside a short-lived Linux microVM on macOS.
+
+```mermaid
+flowchart TD
+    A["Load config & -var / -var-file overrides"] --> B["Download & verify source image (cached)"]
+    B --> C["Prepare raw disk image in pure Go (.img, .gz, .xz, .zst, .zip, .qcow2, or sparse new disk)"]
+    C --> D{"Host OS"}
+
+    D -->|Linux| L1["Attach loop device (losetup --partscan + udevadm settle, kpartx fallback)"]
+    L1 --> L2["Grow/expand or partition & format disk"]
+    L2 --> L3["Mount partitions & chroot filesystems (/dev, /proc, /sys, /etc/resolv.conf)"]
+    L3 --> L4["Detect rootfs ELF arch; register embedded static QEMU via binfmt_misc (:F) if cross-arch"]
+
+    D -->|macOS| M1["Stage provision files & job.json into temp VirtioFS dir"]
+    M1 --> M2["Boot unprivileged Virtualization.framework microVM (embedded Alpine kernel + initramfs)"]
+    M2 --> M3["Attach raw image as /dev/vda, mount VirtioFS shares, start NAT DHCP"]
+    M3 --> M4["Register Apple Rosetta 2 (x86_64 on arm64) or static QEMU via binfmt_misc"]
+    M4 --> M5["Run same Linux pipeline inside guest against /dev/vda"]
+
+    L4 --> P["Copy files & run shell provisioners inside chroot"]
+    M5 --> P
+    P --> U["LIFO cleanup: restore resolv.conf, unmount chroot & partitions, sync, detach/poweroff"]
+    U --> O["Optional pure-Go compression (.gz, .xz, .zst) & checksum (.sha256, .sha512, .md5)"]
+```
+
+### Linux
+
+On Linux, `imgbuild` runs the customization pipeline directly on the host (requiring `sudo` or `CAP_SYS_ADMIN` for loop devices, mounts, and `chroot`).
+First, it downloads and caches the upstream image, verifies its checksum, and extracts `.gz`, `.xz`, `.zst`, `.zip`, or `.qcow2` inputs into a raw `.img` file in pure Go (or creates a sparse `.img` file when `image.method` is `"new"`).
+Next, it attaches the raw image with `losetup --find --partscan --show`, waits for `udevadm settle` and openable partition nodes (falling back to `partprobe` and `kpartx` when loop partition nodes are unavailable, such as in containers), and either resizes an existing partition (`sgdisk -e`, `parted`, `e2fsck`, `resize2fs`) or partitions and formats a new disk (`sfdisk`/`sgdisk`, `mkfs.*`).
+It then mounts the target partitions, bind-mounts `/dev`, `/dev/pts`, `/proc`, `binfmt_misc`, and `/sys`, temporarily installs the host's `/etc/resolv.conf` (preserving symlinks), and inspects an ELF binary in the rootfs to detect the target architecture.
+If the image architecture differs from the host, `imgbuild` checks `/proc/sys/fs/binfmt_misc` (mounting it if needed) and automatically extracts and registers its embedded static `qemu-*-static` interpreter with the kernel `:F` flag so chroot execution works without copying QEMU into the target image.
+Finally, it copies provisioned files and runs each shell script inside `chroot`, tears everything down in strict LIFO order even on failure or `SIGINT`, and optionally compresses and hashes the finished image.
+
+### macOS
+
+On macOS, `imgbuild` requires no `sudo`, Docker, Lima, or Homebrew QEMU.
+It performs the same host-side download, checksum verification, pure-Go extraction, and optional file growth, then stages the resolved job JSON and referenced provision files into a temporary directory shared over VirtioFS.
+Using Apple's `Virtualization.framework` (via `github.com/Code-Hex/vz/v3` and the `com.apple.security.virtualization` entitlement), `imgbuild` materializes its embedded Alpine Linux kernel and `initramfs` into the cache directory and boots a minimal, ephemeral Linux microVM with the raw `.img` attached directly as a VirtIO block device (`/dev/vda`), VirtIO NAT networking, VirtIO entropy, and a live serial console (`hvc0`).
+Inside the microVM, PID 1 (`vm/init`) loads filesystem modules (`ext4`, `btrfs`, `xfs`, `vfat`), brings up DHCP networking, registers Apple Rosetta 2 for `x86_64` guests on Apple Silicon (falling back to embedded static QEMU for `armv7` or Intel hosts), and runs the exact same Linux `imgbuild` pipeline directly against `/dev/vda`.
+When provisioning finishes, the guest syncs, unmounts everything cleanly, writes its structured result status to VirtioFS, and powers off immediately, after which the macOS host compresses and checksums the customized image.
+
 ## Lineage
 
 `imgbuild` was extracted from [mkaczanowski/packer-plugin-builder-arm](https://github.com/mkaczanowski/packer-plugin-builder-arm) and [bcomnes/raspi-packer](https://github.com/bcomnes/raspi-packer) to replace HashiCorp Packer and Docker-based workflows with a single standalone Go binary and library.
