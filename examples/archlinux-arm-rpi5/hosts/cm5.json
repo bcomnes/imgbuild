@@ -1,0 +1,5 @@
+{
+  "hostname": "arch-cm5",
+  "img_name": "archlinux-arm-cm5.img",
+  "cm5_usb": "true"
+}

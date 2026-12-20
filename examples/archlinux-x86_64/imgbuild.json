@@ -1,14 +1,11 @@
 {
   "vars": {
     "hostname": "arch-x86-64",
-    "username": "bret",
-    "github_keys": "https://github.com/bcomnes.keys",
-    "git_user_email": "bcomnes@gmail.com",
-    "git_user_name": "Bret Comnes",
+    "username": "admin",
+    "ssh_keys_url": "",
     "size": "4G",
     "img_url": "https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-basic.qcow2",
-    "img_name": "archlinux-x86_64.img",
-    "lockdown_root": "true"
+    "img_name": "archlinux-x86_64.img"
   },
   "source": {
     "urls": ["${img_url}"],
@@ -33,10 +30,7 @@
       "env": {
         "HOSTNAME": "${hostname}",
         "USERNAME": "${username}",
-        "GITHUB_KEYS": "${github_keys}",
-        "GIT_USER_NAME": "${git_user_name}",
-        "GIT_USER_EMAIL": "${git_user_email}",
-        "LOCKDOWN_ROOT": "${lockdown_root}"
+        "SSH_KEYS_URL": "${ssh_keys_url}"
       }
     }
   ],
