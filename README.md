@@ -39,7 +39,8 @@ sudo imgbuild build -var-file hosts/pi5.json imgbuild.json
 imgbuild version
 ```
 
-See [examples/](./examples) for complete ready-to-use configurations for Arch Linux (`x86_64`), Arch Linux ARM for Raspberry Pi 5 / CM5 (`arm64`), and Alpine Linux ARM (`arm64`).
+See [examples/](./examples) for minimal configurations for Arch Linux (`x86_64`), Arch Linux ARM for Raspberry Pi 5 / CM5 (`arm64`), and Alpine Linux ARM (`arm64`).
+For a full real-world image repository with host profiles, first-boot helpers, and GitHub Actions artifact builds, see [bcomnes/brets-os-images](https://github.com/bcomnes/brets-os-images).
 
 ### Example Configuration (`imgbuild.json`)
 

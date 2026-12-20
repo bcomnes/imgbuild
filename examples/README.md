@@ -1,6 +1,7 @@
 # Examples
 
 Minimal, generic `imgbuild` configurations showing how to customize existing cloud/disk images and assemble flashable ARM images from upstream rootfs tarballs.
+For a complete real-world repository using `imgbuild` with multi-host profiles, `etckeeper`, first-boot resize/hostname helpers, and GitHub Actions artifact builds, see [bcomnes/brets-os-images](https://github.com/bcomnes/brets-os-images).
 
 ## Available Examples
 
