@@ -1,3 +1,5 @@
+![imgbuild — Ready-to-flash Linux images](assets/imgbuild-opengraph.webp)
+
 # imgbuild
 [![Actions Status][action-img]][action-url]
 [![PkgGoDev][pkg-go-dev-img]][pkg-go-dev-url]
@@ -140,3 +142,7 @@ Its configuration layering (`-var-file` host overlays), example bootstrap script
 ## License
 
 MIT (see [LICENSE](./LICENSE) and [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md) for embedded runtime components).
+
+## Mascot
+
+![imgbuild courier gopher carrying a microSD card](assets/imgbuild-gopher-courier.webp)
