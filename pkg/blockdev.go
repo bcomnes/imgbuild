@@ -66,15 +66,29 @@ type LoopbackDevice struct {
 // If partition device nodes do not appear under /dev (common inside Docker containers),
 // it automatically falls back to kpartx -av (/dev/mapper/loopNpX).
 func AttachLoopback(ctx context.Context, runner CommandRunner, imagePath string, probePartitionIndex int, log io.Writer) (*LoopbackDevice, error) {
-	return attachLoopbackWithStat(ctx, runner, imagePath, probePartitionIndex, os.Stat, 50*time.Millisecond, log)
+	return attachLoopbackWithProbe(ctx, runner, imagePath, probePartitionIndex, probeBlockNode, 50*time.Millisecond, log)
 }
 
-func attachLoopbackWithStat(
+func probeBlockNode(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+func settleUdev(ctx context.Context, runner CommandRunner) {
+	if _, err := runner.LookPath("udevadm"); err == nil {
+		_, _ = runner.Run(ctx, CmdSpec{Name: "udevadm", Args: []string{"settle", "--timeout=10"}})
+	}
+}
+
+func attachLoopbackWithProbe(
 	ctx context.Context,
 	runner CommandRunner,
 	imagePath string,
 	probePartitionIndex int,
-	statFn func(string) (os.FileInfo, error),
+	probeFn func(string) error,
 	pollDelay time.Duration,
 	log io.Writer,
 ) (*LoopbackDevice, error) {
@@ -106,21 +120,16 @@ func attachLoopbackWithStat(
 		log:      log,
 	}
 
-	// Wait briefly for kernel --partscan to populate /dev/loopNpX.
+	// Wait for udev and kernel --partscan to finish creating /dev/loopNpX so mkfs/mount do not race.
+	settleUdev(ctx, runner)
+
 	probeNode := PartitionDevicePath(loopDev, probePartitionIndex)
-	found := false
-	for i := 0; i < 10; i++ {
-		if _, err := statFn(probeNode); err == nil {
-			found = true
-			break
-		}
-		if i < 9 && pollDelay > 0 {
-			select {
-			case <-ctx.Done():
-				_ = dev.Detach(context.Background())
-				return nil, ctx.Err()
-			case <-time.After(pollDelay):
-			}
+	found := waitForBlockNode(ctx, probeNode, probeFn, 20, pollDelay)
+	if !found {
+		if _, err := runner.LookPath("partprobe"); err == nil {
+			_, _ = runner.Run(ctx, CmdSpec{Name: "partprobe", Args: []string{loopDev}})
+			settleUdev(ctx, runner)
+			found = waitForBlockNode(ctx, probeNode, probeFn, 10, pollDelay)
 		}
 	}
 
@@ -133,12 +142,29 @@ func attachLoopbackWithStat(
 			_ = dev.Detach(context.Background())
 			return nil, fmt.Errorf("kpartx map %s: %w", loopDev, err)
 		}
+		settleUdev(ctx, runner)
 		dev.usedKpart = true
 		dev.partBase = filepath.Join("/dev/mapper", filepath.Base(loopDev))
 	}
 
 	logf(log, "Mapped %s to %s (partitions at %spN)\n", imagePath, loopDev, dev.partBase)
 	return dev, nil
+}
+
+func waitForBlockNode(ctx context.Context, node string, probeFn func(string) error, attempts int, pollDelay time.Duration) bool {
+	for i := 0; i < attempts; i++ {
+		if err := probeFn(node); err == nil {
+			return true
+		}
+		if i < attempts-1 && pollDelay > 0 {
+			select {
+			case <-ctx.Done():
+				return false
+			case <-time.After(pollDelay):
+			}
+		}
+	}
+	return false
 }
 
 // DevicePath returns the attached /dev/loopN path.

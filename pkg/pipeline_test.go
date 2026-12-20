@@ -76,8 +76,8 @@ func TestLoopbackAttachDirectAndKpartxFallback(t *testing.T) {
 				},
 			},
 		}
-		statOK := func(string) (os.FileInfo, error) { return nil, nil }
-		dev, err := attachLoopbackWithStat(context.Background(), mr, "/tmp/test.img", 1, statOK, 0, nil)
+		probeOK := func(string) error { return nil }
+		dev, err := attachLoopbackWithProbe(context.Background(), mr, "/tmp/test.img", 1, probeOK, 0, nil)
 		if err != nil {
 			t.Fatalf("attach failed: %v", err)
 		}
@@ -87,7 +87,7 @@ func TestLoopbackAttachDirectAndKpartxFallback(t *testing.T) {
 		if err := dev.Detach(context.Background()); err != nil {
 			t.Fatalf("detach failed: %v", err)
 		}
-		want := []string{"losetup", "losetup"}
+		want := []string{"losetup", "udevadm", "losetup"}
 		if !reflect.DeepEqual(mr.names(), want) {
 			t.Fatalf("commands = %v, want %v", mr.names(), want)
 		}
@@ -104,8 +104,8 @@ func TestLoopbackAttachDirectAndKpartxFallback(t *testing.T) {
 				},
 			},
 		}
-		statMissing := func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
-		dev, err := attachLoopbackWithStat(context.Background(), mr, "/tmp/test.img", 1, statMissing, 0, nil)
+		probeMissing := func(string) error { return os.ErrNotExist }
+		dev, err := attachLoopbackWithProbe(context.Background(), mr, "/tmp/test.img", 1, probeMissing, 0, nil)
 		if err != nil {
 			t.Fatalf("attach failed: %v", err)
 		}
@@ -115,7 +115,7 @@ func TestLoopbackAttachDirectAndKpartxFallback(t *testing.T) {
 		if err := dev.Detach(context.Background()); err != nil {
 			t.Fatalf("detach failed: %v", err)
 		}
-		want := []string{"losetup", "kpartx", "kpartx", "losetup"}
+		want := []string{"losetup", "udevadm", "partprobe", "udevadm", "kpartx", "udevadm", "kpartx", "losetup"}
 		if !reflect.DeepEqual(mr.names(), want) {
 			t.Fatalf("commands = %v, want %v", mr.names(), want)
 		}
