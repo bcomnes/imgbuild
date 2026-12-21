@@ -508,7 +508,13 @@ func TestSyncAlpineKeys(t *testing.T) {
 		return rec.Result()
 	})
 
-	dst := filepath.Join(t.TempDir(), "alpine_keys.go")
+	dstDir := t.TempDir()
+	// Seed a retired key to confirm SyncAlpineKeys removes it.
+	staleKey := filepath.Join(dstDir, "alpine-devel@lists.alpinelinux.org-retired.rsa.pub")
+	if err := os.WriteFile(staleKey, pubPEM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	opts := BuildOptions{
 		AlpineMirror:  "https://mirror.test",
 		AlpineVersion: "v3.26",
@@ -517,29 +523,35 @@ func TestSyncAlpineKeys(t *testing.T) {
 		HTTPClient:    client,
 	}
 
-	changed, err := SyncAlpineKeys(context.Background(), opts, dst)
+	changed, err := SyncAlpineKeys(context.Background(), opts, dstDir)
 	if err != nil {
 		t.Fatalf("SyncAlpineKeys failed: %v", err)
 	}
 	if !changed {
-		t.Fatal("expected changed=true on initial write")
+		t.Fatal("expected changed=true on initial sync")
 	}
 
-	raw, err := os.ReadFile(dst)
-	if err != nil {
-		t.Fatal(err)
+	for _, want := range []string{
+		"alpine-devel@lists.alpinelinux.org-newx64.rsa.pub",
+		"alpine-devel@lists.alpinelinux.org-newarm.rsa.pub",
+	} {
+		raw, err := os.ReadFile(filepath.Join(dstDir, want))
+		if err != nil {
+			t.Fatalf("missing synced key %s: %v", want, err)
+		}
+		if _, err := parseRSAPublicKeyPEM(raw); err != nil {
+			t.Fatalf("synced key %s invalid PEM: %v", want, err)
+		}
 	}
-	content := string(raw)
-	if !strings.Contains(content, "alpine-devel@lists.alpinelinux.org-newx64.rsa.pub") ||
-		!strings.Contains(content, "alpine-devel@lists.alpinelinux.org-newarm.rsa.pub") {
-		t.Fatalf("generated alpine_keys.go missing expected keys:\n%s", content)
+	if _, err := os.Stat(filepath.Join(dstDir, "alpine-devel@lists.alpinelinux.org-skip.rsa.pub")); !os.IsNotExist(err) {
+		t.Fatalf("unexpectedly synced s390x key")
 	}
-	if strings.Contains(content, "alpine-devel@lists.alpinelinux.org-skip.rsa.pub") {
-		t.Fatalf("generated alpine_keys.go unexpectedly included s390x key:\n%s", content)
+	if _, err := os.Stat(staleKey); !os.IsNotExist(err) {
+		t.Fatalf("expected retired key to be removed")
 	}
 
 	// Second call with same upstream keys must be a no-op.
-	changed, err = SyncAlpineKeys(context.Background(), opts, dst)
+	changed, err = SyncAlpineKeys(context.Background(), opts, dstDir)
 	if err != nil {
 		t.Fatalf("second SyncAlpineKeys failed: %v", err)
 	}

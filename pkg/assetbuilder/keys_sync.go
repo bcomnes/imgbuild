@@ -5,17 +5,16 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
 // SyncAlpineKeys downloads the signature-verified alpine-keys package from opts.AlpineVersion
-// (verified against the currently trusted static keys) and writes the x86_64 and aarch64
-// RSA public keys into dstPath. It reports whether dstPath changed.
-func SyncAlpineKeys(ctx context.Context, opts BuildOptions, dstPath string) (bool, error) {
+// (verified against the currently trusted embedded static keys) and syncs the x86_64 and aarch64
+// .rsa.pub PEM files inside dstDir (defaulting to <RepoRoot>/pkg/assetbuilder/keys).
+// It reports whether any key file was added, updated, or removed.
+func SyncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string) (bool, error) {
 	mirror := opts.AlpineMirror
 	if mirror == "" {
 		mirror = DefaultAlpineMirror
@@ -24,11 +23,11 @@ func SyncAlpineKeys(ctx context.Context, opts BuildOptions, dstPath string) (boo
 	if version == "" {
 		version = DefaultAlpineVersion
 	}
-	if dstPath == "" {
+	if dstDir == "" {
 		if opts.RepoRoot == "" {
-			return false, fmt.Errorf("dstPath or RepoRoot must be set")
+			return false, fmt.Errorf("dstDir or RepoRoot must be set")
 		}
-		dstPath = filepath.Join(opts.RepoRoot, "pkg", "assetbuilder", "alpine_keys.go")
+		dstDir = filepath.Join(opts.RepoRoot, "pkg", "assetbuilder", "keys")
 	}
 
 	idx, err := FetchAPKIndexWithOptions(ctx, mirror, version, "x86_64", []string{"main"}, FetchAPKIndexOptions{
@@ -52,7 +51,7 @@ func SyncAlpineKeys(ctx context.Context, opts BuildOptions, dstPath string) (boo
 		return false, err
 	}
 
-	keys := make(map[string]string)
+	keys := make(map[string][]byte)
 	err = ExtractAPK(apkBytes, func(hdr *tar.Header, data []byte) error {
 		if hdr.Typeflag != tar.TypeReg {
 			return nil
@@ -64,11 +63,11 @@ func SyncAlpineKeys(ctx context.Context, opts BuildOptions, dstPath string) (boo
 		if !strings.HasPrefix(name, "usr/share/apk/keys/x86_64/") && !strings.HasPrefix(name, "usr/share/apk/keys/aarch64/") {
 			return nil
 		}
-		pemStr := strings.TrimSpace(string(data))
-		if _, parseErr := parseRSAPublicKeyPEM([]byte(pemStr)); parseErr != nil {
+		normalized := append(bytes.TrimSpace(data), '\n')
+		if _, parseErr := parseRSAPublicKeyPEM(normalized); parseErr != nil {
 			return fmt.Errorf("invalid Alpine public key %s: %w", name, parseErr)
 		}
-		keys[filepath.Base(name)] = pemStr
+		keys[filepath.Base(name)] = normalized
 		return nil
 	})
 	if err != nil {
@@ -78,36 +77,38 @@ func SyncAlpineKeys(ctx context.Context, opts BuildOptions, dstPath string) (boo
 		return false, fmt.Errorf("no x86_64 or aarch64 signing keys found in %s", pkg.Filename())
 	}
 
-	names := make([]string, 0, len(keys))
-	for k := range keys {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-
-	var buf bytes.Buffer
-	buf.WriteString("package assetbuilder\n\n")
-	buf.WriteString("// Official Alpine Linux release RSA public keys from alpine-keys for x86_64 and aarch64.\n")
-	buf.WriteString("var defaultAlpineKeyPEMs = map[string]string{\n")
-	for _, name := range names {
-		fmt.Fprintf(&buf, "\t%q: `%s`,\n", name, keys[name])
-	}
-	buf.WriteString("}\n")
-
-	formatted, err := format.Source(buf.Bytes())
-	if err != nil {
-		return false, fmt.Errorf("format generated alpine_keys.go: %w", err)
-	}
-
-	existing, err := os.ReadFile(dstPath)
-	if err == nil && bytes.Equal(existing, formatted) {
-		return false, nil
-	}
-
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
 		return false, err
 	}
-	if err := writeFileAtomic(dstPath, formatted, 0o644); err != nil {
-		return false, fmt.Errorf("write %s: %w", dstPath, err)
+
+	changed := false
+	for name, pemBytes := range keys {
+		dst := filepath.Join(dstDir, name)
+		existing, err := os.ReadFile(dst)
+		if err == nil && bytes.Equal(existing, pemBytes) {
+			continue
+		}
+		if err := writeFileAtomic(dst, pemBytes, 0o644); err != nil {
+			return false, fmt.Errorf("write %s: %w", dst, err)
+		}
+		changed = true
 	}
-	return true, nil
+
+	entries, err := os.ReadDir(dstDir)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".rsa.pub") {
+			continue
+		}
+		if _, keep := keys[entry.Name()]; !keep {
+			if err := os.Remove(filepath.Join(dstDir, entry.Name())); err != nil {
+				return false, fmt.Errorf("remove retired key %s: %w", entry.Name(), err)
+			}
+			changed = true
+		}
+	}
+
+	return changed, nil
 }

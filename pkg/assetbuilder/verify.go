@@ -19,19 +19,6 @@ import (
 	"strings"
 )
 
-// DefaultAlpineKeys returns the parsed official Alpine Linux RSA release signing keys.
-func DefaultAlpineKeys() (map[string]*rsa.PublicKey, error) {
-	keys := make(map[string]*rsa.PublicKey, len(defaultAlpineKeyPEMs))
-	for name, pemStr := range defaultAlpineKeyPEMs {
-		pub, err := parseRSAPublicKeyPEM([]byte(pemStr))
-		if err != nil {
-			return nil, fmt.Errorf("parse bundled Alpine key %s: %w", name, err)
-		}
-		keys[name] = pub
-	}
-	return keys, nil
-}
-
 func parseRSAPublicKeyPEM(pemBytes []byte) (*rsa.PublicKey, error) {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {

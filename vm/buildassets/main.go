@@ -16,7 +16,7 @@ func main() {
 	var (
 		target        = flag.String("target", "vm", "Asset target to build: vm, qemu, qemu-system, or sync-keys")
 		arch          = flag.String("arch", "arm64", "Target Go architecture: arm64 or amd64")
-		outDir        = flag.String("out", "", "Output directory for generated assets (or destination file for sync-keys)")
+		outDir        = flag.String("out", "", "Output directory for generated assets (or keys directory for sync-keys)")
 		repoRoot      = flag.String("repo", ".", "Path to imgbuild repository root")
 		cacheDir      = flag.String("cache", "", "Optional APK download cache directory")
 		alpineVersion = flag.String("alpine-version", "", "Optional Alpine release branch override (defaults to DefaultAlpineVersion)")
