@@ -46,6 +46,14 @@ type GuestStatus struct {
 // rewrites their paths to /mnt/host/..., and writes job.json into stageDir.
 // When sourceArchiveName is non-empty (image.method="new"), GuestJob.SourceArchive is set to /mnt/source/<sourceArchiveName>.
 func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourceArchiveName ...string) (string, error) {
+	var srcName string
+	if len(sourceArchiveName) > 0 {
+		srcName = sourceArchiveName[0]
+	}
+	return stageGuestJob(cfg, stageDir, noQemu, growApplied, srcName, nil)
+}
+
+func stageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourceArchiveName string, color *bool) (string, error) {
 	if cfg == nil {
 		return "", errors.New("config is nil")
 	}
@@ -94,8 +102,8 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourc
 	}
 
 	var guestSource string
-	if len(sourceArchiveName) > 0 && sourceArchiveName[0] != "" {
-		guestSource = filepath.ToSlash(filepath.Join(guestSourceRoot, sourceArchiveName[0]))
+	if sourceArchiveName != "" {
+		guestSource = filepath.ToSlash(filepath.Join(guestSourceRoot, sourceArchiveName))
 	}
 
 	job := GuestJob{
@@ -104,6 +112,7 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourc
 		NoQemu:        noQemu,
 		GrowApplied:   growApplied,
 		Term:          os.Getenv("TERM"),
+		Color:         color,
 		StatusFile:    "status.json",
 	}
 

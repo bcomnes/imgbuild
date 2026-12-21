@@ -263,6 +263,13 @@ func extractTarZst(tarZstBytes []byte, destDir string) error {
 				return err
 			}
 		case tar.TypeSymlink:
+			if filepath.IsAbs(hdr.Linkname) {
+				return fmt.Errorf("archive symlink %q has absolute target %q", hdr.Name, hdr.Linkname)
+			}
+			resolved := filepath.Clean(filepath.Join(filepath.Dir(target), hdr.Linkname))
+			if resolved != cleanRoot && !strings.HasPrefix(resolved, cleanRoot+string(filepath.Separator)) {
+				return fmt.Errorf("archive symlink %q target %q escapes destination", hdr.Name, hdr.Linkname)
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}

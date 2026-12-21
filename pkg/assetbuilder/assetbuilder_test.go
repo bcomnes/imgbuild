@@ -210,6 +210,14 @@ func TestVerifyAPKIndexSignature(t *testing.T) {
 	if err := VerifyAPKIndexSignature(indexStream, keys); err == nil {
 		t.Fatalf("expected unsigned APKINDEX to fail verification")
 	}
+
+	// Trailing unsigned third stream must fail.
+	var trailing bytes.Buffer
+	trailing.Write(signedSHA256)
+	trailing.Write(indexStream)
+	if err := VerifyAPKIndexSignature(trailing.Bytes(), keys); err == nil {
+		t.Fatalf("expected APKINDEX with extra trailing stream to fail verification")
+	}
 }
 
 func TestVerifyAPKChecksum(t *testing.T) {

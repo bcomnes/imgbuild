@@ -142,3 +142,37 @@ func TestMaterializeQemuSystem(t *testing.T) {
 		t.Fatalf("cache dir changed: %s vs %s", b1.RootDir, b2.RootDir)
 	}
 }
+
+func TestExtractTarZstRejectsEscapingSymlinks(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		link   string
+		target string
+	}{
+		{name: "absolute symlink target", link: "lib/bad.so", target: "/etc/passwd"},
+		{name: "relative symlink escape", link: "lib/bad.so", target: "../../outside"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			zw, err := zstd.NewWriter(&buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tw := tar.NewWriter(zw)
+			if err := tw.WriteHeader(&tar.Header{
+				Name:     tc.link,
+				Typeflag: tar.TypeSymlink,
+				Mode:     0o777,
+				Linkname: tc.target,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_ = tw.Close()
+			_ = zw.Close()
+
+			if err := extractTarZst(buf.Bytes(), t.TempDir()); err == nil {
+				t.Fatalf("expected extractTarZst to reject %s (%s -> %s)", tc.name, tc.link, tc.target)
+			}
+		})
+	}
+}

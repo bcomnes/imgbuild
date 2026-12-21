@@ -100,8 +100,8 @@ func VerifyAPKIndexSignature(indexGZ []byte, keys map[string]*rsa.PublicKey) err
 	if err != nil {
 		return fmt.Errorf("split APKINDEX gzip streams: %w", err)
 	}
-	if len(streams) < 2 {
-		return fmt.Errorf("unsigned APKINDEX.tar.gz (expected signature + index streams, got %d)", len(streams))
+	if len(streams) != 2 {
+		return fmt.Errorf("unexpected APKINDEX.tar.gz stream count (expected 2: signature + index, got %d)", len(streams))
 	}
 
 	sigName, sigBytes, err := readSignatureFromTar(streams[0].decompressed)

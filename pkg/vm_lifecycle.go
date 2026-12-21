@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"debug/elf"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -129,12 +128,8 @@ func prepareVMSession(cfg *Config, imagePath string, opts BuildOptions) (*vmSess
 		sess.SourceName = sourceName
 	}
 
-	jobPath, err := StageGuestJob(cfg, stageDir, opts.NoQemu, growApplied, sess.SourceName)
-	if err != nil {
-		sess.Cleanup()
-		return nil, err
-	}
-	if err := setGuestJobColor(jobPath, ColorEnabled(opts.Stdout)); err != nil {
+	color := ColorEnabled(opts.Stdout)
+	if _, err := stageGuestJob(cfg, stageDir, opts.NoQemu, growApplied, sess.SourceName, &color); err != nil {
 		sess.Cleanup()
 		return nil, err
 	}
@@ -202,23 +197,6 @@ func verifyGuestStatus(stageDir string) error {
 		return fmt.Errorf("guest customization failed: %s", status.Error)
 	}
 	return nil
-}
-
-func setGuestJobColor(jobPath string, enabled bool) error {
-	data, err := os.ReadFile(jobPath)
-	if err != nil {
-		return err
-	}
-	var job GuestJob
-	if err := json.Unmarshal(data, &job); err != nil {
-		return err
-	}
-	job.Color = &enabled
-	out, err := json.MarshalIndent(job, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(jobPath, out, 0o644)
 }
 
 func resolveVMAssets(
@@ -291,7 +269,7 @@ func ensureAutoCachedVMBundle(
 	rawKernelPath := filepath.Join(autoDir, "vmlinuz")
 	rawInitramfsPath := filepath.Join(autoDir, "initramfs.cpio.gz")
 
-	if _, kErr := os.Stat(rawKernelPath); kErr != nil || !fileNonEmpty(rawInitramfsPath) {
+	if !fileNonEmpty(rawKernelPath) || !fileNonEmpty(rawInitramfsPath) {
 		logf(stdout, "No embedded microVM assets found; building and caching Alpine %s VM bundle in %s\n", assetbuilder.DefaultAlpineVersion, autoDir)
 		if err := os.MkdirAll(filepath.Dir(autoDir), 0o755); err != nil {
 			return "", "", fmt.Errorf("create VM cache dir: %w", err)
