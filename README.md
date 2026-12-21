@@ -121,10 +121,8 @@ Add a top-level `$schema` property to `imgbuild.json` to enable completion and d
 "$schema": "https://raw.githubusercontent.com/bcomnes/imgbuild/v0/pkg/schema/imgbuild-v1.schema.json"
 ```
 
-The release workflow uses `goversion publish -major-branch` to advance `v0` whenever it publishes a `0.x` release, including prereleases.
-The URL will resolve after the first release that includes the schema.
-The `v0` ref tracks the tool's major version, while `imgbuild-v1.schema.json` identifies the [configuration schema version](pkg/schema/imgbuild-v1.schema.json).
-For an exact version, replace `v0` in the URL with a release tag that includes the schema.
+This URL serves the [v1 configuration schema](pkg/schema/imgbuild-v1.schema.json) for the `0.x` release line.
+To use the schema for a specific `imgbuild` release, replace `v0` in the URL with that release's tag.
 The CLI accepts `$schema` as editor metadata and never fetches it.
 
 Use the bundled v1 schema to check the source JSON from the command line, including in CI:
