@@ -3,6 +3,7 @@
 package imgbuild
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,15 +49,7 @@ func (b *DarwinBackend) Preflight(_ context.Context, _ *Config, opts BuildOption
 	if err := validateVMArch(runtime.GOARCH); err != nil {
 		return err
 	}
-	kernelPath := opts.VMKernel
-	if kernelPath == "" {
-		kernelPath = b.KernelPath
-	}
-	initramfsPath := opts.VMInitramfs
-	if initramfsPath == "" {
-		initramfsPath = b.InitramfsPath
-	}
-	return validateVMOverridePaths(kernelPath, initramfsPath)
+	return validateVMOverridePaths(cmp.Or(opts.VMKernel, b.KernelPath), cmp.Or(opts.VMInitramfs, b.InitramfsPath))
 }
 
 // Customize boots an ephemeral Linux microVM with imagePath attached as /dev/vda,
@@ -72,16 +65,15 @@ func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, imagePath st
 		return err
 	}
 
-	kernelOverride := opts.VMKernel
-	if kernelOverride == "" {
-		kernelOverride = b.KernelPath
-	}
-	initramfsOverride := opts.VMInitramfs
-	if initramfsOverride == "" {
-		initramfsOverride = b.InitramfsPath
-	}
-
-	kernelPath, initramfsPath, err := resolveVMAssets(ctx, cacheDir, runtime.GOARCH, kernelOverride, initramfsOverride, opts.HTTPClient, opts.Stdout)
+	kernelPath, initramfsPath, err := resolveVMAssets(
+		ctx,
+		cacheDir,
+		runtime.GOARCH,
+		cmp.Or(opts.VMKernel, b.KernelPath),
+		cmp.Or(opts.VMInitramfs, b.InitramfsPath),
+		opts.HTTPClient,
+		opts.Stdout,
+	)
 	if err != nil {
 		return err
 	}
@@ -110,10 +102,7 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 		return fmt.Errorf("create Linux boot loader: %w", err)
 	}
 
-	cpus := defaultVMCPUs(b.CPUs)
-	mem := defaultVMMemory(b.MemoryBytes)
-
-	vmCfg, err := vz.NewVirtualMachineConfiguration(bootLoader, cpus, mem)
+	vmCfg, err := vz.NewVirtualMachineConfiguration(bootLoader, defaultVMCPUs(b.CPUs), defaultVMMemory(b.MemoryBytes))
 	if err != nil {
 		return fmt.Errorf("create VM configuration: %w", err)
 	}
@@ -130,11 +119,16 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	if err != nil {
 		return fmt.Errorf("create console pipe: %w", err)
 	}
-	defer consoleR.Close()
+	closeConsole := sync.OnceFunc(func() {
+		// Close both ends because Virtualization.framework's NSFileHandle retains
+		// a duplicated fd until Objective-C ARC releases the VM.
+		_ = consoleW.Close()
+		_ = consoleR.Close()
+	})
+	defer closeConsole()
 
 	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
-		_ = consoleW.Close()
 		return fmt.Errorf("create serial input pipe: %w", err)
 	}
 	defer stdinR.Close()
@@ -142,12 +136,10 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 
 	serialAttachment, err := vz.NewFileHandleSerialPortAttachment(stdinR, consoleW)
 	if err != nil {
-		_ = consoleW.Close()
 		return fmt.Errorf("create serial attachment: %w", err)
 	}
 	serialCfg, err := vz.NewVirtioConsoleDeviceSerialPortConfiguration(serialAttachment)
 	if err != nil {
-		_ = consoleW.Close()
 		return fmt.Errorf("create serial console: %w", err)
 	}
 	vmCfg.SetSerialPortsVirtualMachineConfiguration([]*vz.VirtioConsoleDeviceSerialPortConfiguration{serialCfg})
@@ -155,12 +147,10 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	// Attach target raw disk image directly as /dev/vda.
 	diskAttachment, err := vz.NewDiskImageStorageDeviceAttachment(imagePath, false)
 	if err != nil {
-		_ = consoleW.Close()
 		return fmt.Errorf("attach disk image %s: %w", imagePath, err)
 	}
 	blkCfg, err := vz.NewVirtioBlockDeviceConfiguration(diskAttachment)
 	if err != nil {
-		_ = consoleW.Close()
 		return fmt.Errorf("create VirtIO block device: %w", err)
 	}
 	vmCfg.SetStorageDevicesVirtualMachineConfiguration([]vz.StorageDeviceConfiguration{blkCfg})
@@ -168,12 +158,10 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	// Attach NAT network for outbound package installs / downloads inside chroot.
 	natAttachment, err := vz.NewNATNetworkDeviceAttachment()
 	if err != nil {
-		_ = consoleW.Close()
 		return fmt.Errorf("create NAT network attachment: %w", err)
 	}
 	netCfg, err := vz.NewVirtioNetworkDeviceConfiguration(natAttachment)
 	if err != nil {
-		_ = consoleW.Close()
 		return fmt.Errorf("create VirtIO network device: %w", err)
 	}
 	if mac, err := vz.NewRandomLocallyAdministeredMACAddress(); err == nil {
@@ -182,42 +170,18 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	vmCfg.SetNetworkDevicesVirtualMachineConfiguration([]*vz.VirtioNetworkDeviceConfiguration{netCfg})
 
 	// Share isolated staging directory via VirtioFS ("host").
-	hostDir, err := vz.NewSharedDirectory(stageDir, false)
+	hostFS, err := newVirtioFSDevice("host", stageDir, false)
 	if err != nil {
-		_ = consoleW.Close()
-		return fmt.Errorf("create shared directory: %w", err)
+		return err
 	}
-	hostShare, err := vz.NewSingleDirectoryShare(hostDir)
-	if err != nil {
-		_ = consoleW.Close()
-		return fmt.Errorf("create directory share: %w", err)
-	}
-	hostFS, err := vz.NewVirtioFileSystemDeviceConfiguration("host")
-	if err != nil {
-		_ = consoleW.Close()
-		return fmt.Errorf("create VirtioFS device: %w", err)
-	}
-	hostFS.SetDirectoryShare(hostShare)
 	fsDevices := []vz.DirectorySharingDeviceConfiguration{hostFS}
 
 	// For image.method="new", expose the isolated read-only rootfs archive directory at /mnt/source.
 	if sourceDir != "" {
-		srcShared, err := vz.NewSharedDirectory(sourceDir, true)
+		srcFS, err := newVirtioFSDevice("source", sourceDir, true)
 		if err != nil {
-			_ = consoleW.Close()
-			return fmt.Errorf("create source shared directory: %w", err)
+			return err
 		}
-		srcShare, err := vz.NewSingleDirectoryShare(srcShared)
-		if err != nil {
-			_ = consoleW.Close()
-			return fmt.Errorf("create source directory share: %w", err)
-		}
-		srcFS, err := vz.NewVirtioFileSystemDeviceConfiguration("source")
-		if err != nil {
-			_ = consoleW.Close()
-			return fmt.Errorf("create source VirtioFS device: %w", err)
-		}
-		srcFS.SetDirectoryShare(srcShare)
 		fsDevices = append(fsDevices, srcFS)
 	}
 
@@ -233,27 +197,25 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	vmCfg.SetDirectorySharingDevicesVirtualMachineConfiguration(fsDevices)
 
 	if ok, err := vmCfg.Validate(); !ok || err != nil {
-		_ = consoleW.Close()
 		return fmt.Errorf("invalid VM configuration (ensure binary is codesigned with com.apple.security.virtualization): %w", err)
 	}
 
 	vm, err := vz.NewVirtualMachine(vmCfg)
 	if err != nil {
-		_ = consoleW.Close()
 		return fmt.Errorf("create virtual machine: %w", err)
 	}
 
 	var consoleWG sync.WaitGroup
 	consoleWG.Go(func() {
+		dst := io.Discard
 		if stdout != nil {
-			_, _ = io.Copy(stdout, consoleR)
-		} else {
-			_, _ = io.Copy(io.Discard, consoleR)
+			dst = stdout
 		}
+		_, _ = io.Copy(dst, consoleR)
 	})
 
 	if err := vm.Start(); err != nil {
-		_ = consoleW.Close()
+		closeConsole()
 		consoleWG.Wait()
 		return fmt.Errorf("start virtual machine: %w", err)
 	}
@@ -283,10 +245,24 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	}
 
 done:
-	// Close both ends of the serial pipe because Virtualization.framework's
-	// NSFileHandle retains a duplicated fd until Objective-C ARC releases the VM.
-	_ = consoleW.Close()
-	_ = consoleR.Close()
+	closeConsole()
 	consoleWG.Wait()
 	return vmErr
+}
+
+func newVirtioFSDevice(tag, dir string, readOnly bool) (*vz.VirtioFileSystemDeviceConfiguration, error) {
+	sharedDir, err := vz.NewSharedDirectory(dir, readOnly)
+	if err != nil {
+		return nil, fmt.Errorf("create %s shared directory: %w", tag, err)
+	}
+	dirShare, err := vz.NewSingleDirectoryShare(sharedDir)
+	if err != nil {
+		return nil, fmt.Errorf("create %s directory share: %w", tag, err)
+	}
+	fsCfg, err := vz.NewVirtioFileSystemDeviceConfiguration(tag)
+	if err != nil {
+		return nil, fmt.Errorf("create %s VirtioFS device: %w", tag, err)
+	}
+	fsCfg.SetDirectoryShare(dirShare)
+	return fsCfg, nil
 }

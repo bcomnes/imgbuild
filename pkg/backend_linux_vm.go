@@ -4,15 +4,19 @@ package imgbuild
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/bcomnes/imgbuild/pkg/vmassets"
 )
 
 // vmProcessSupervisor runs the Linux QEMU hypervisor process with clean cancellation
@@ -35,8 +39,9 @@ type LinuxVMBackend struct {
 	// KVMPath optionally overrides "/dev/kvm" (used in tests).
 	KVMPath string
 
-	supervisor vmProcessSupervisor
-	openKVM    func(name string, flag int, perm os.FileMode) (*os.File, error)
+	supervisor     vmProcessSupervisor
+	runnerOverride *vmassets.QemuSystemBundle
+	openKVM        func(name string, flag int, perm os.FileMode) (*os.File, error)
 }
 
 // Preflight verifies host architecture support, VM override paths, and /dev/kvm access
@@ -45,19 +50,9 @@ func (b *LinuxVMBackend) Preflight(_ context.Context, _ *Config, opts BuildOptio
 	if err := validateVMArch(runtime.GOARCH); err != nil {
 		return err
 	}
-
-	kernelPath := opts.VMKernel
-	if kernelPath == "" {
-		kernelPath = b.KernelPath
-	}
-	initramfsPath := opts.VMInitramfs
-	if initramfsPath == "" {
-		initramfsPath = b.InitramfsPath
-	}
-	if err := validateVMOverridePaths(kernelPath, initramfsPath); err != nil {
+	if err := validateVMOverridePaths(cmp.Or(opts.VMKernel, b.KernelPath), cmp.Or(opts.VMInitramfs, b.InitramfsPath)); err != nil {
 		return err
 	}
-
 	return checkKVMAccess(b.KVMPath, b.openKVM)
 }
 
@@ -74,23 +69,25 @@ func (b *LinuxVMBackend) Customize(ctx context.Context, cfg *Config, imagePath s
 		return err
 	}
 
-	kernelOverride := opts.VMKernel
-	if kernelOverride == "" {
-		kernelOverride = b.KernelPath
-	}
-	initramfsOverride := opts.VMInitramfs
-	if initramfsOverride == "" {
-		initramfsOverride = b.InitramfsPath
-	}
-
-	kernelPath, initramfsPath, err := resolveVMAssets(ctx, cacheDir, runtime.GOARCH, kernelOverride, initramfsOverride, opts.HTTPClient, opts.Stdout)
+	kernelPath, initramfsPath, err := resolveVMAssets(
+		ctx,
+		cacheDir,
+		runtime.GOARCH,
+		cmp.Or(opts.VMKernel, b.KernelPath),
+		cmp.Or(opts.VMInitramfs, b.InitramfsPath),
+		opts.HTTPClient,
+		opts.Stdout,
+	)
 	if err != nil {
 		return err
 	}
 
-	qemuRunner, err := resolveQemuSystemRunner(ctx, cacheDir, runtime.GOARCH, opts.HTTPClient, opts.Stdout)
-	if err != nil {
-		return err
+	qemuRunner := b.runnerOverride
+	if qemuRunner == nil {
+		qemuRunner, err = resolveQemuSystemRunner(ctx, cacheDir, runtime.GOARCH, opts.HTTPClient, opts.Stdout)
+		if err != nil {
+			return err
+		}
 	}
 
 	sess, err := prepareVMSession(cfg, imagePath, opts)
@@ -145,10 +142,9 @@ func (s linuxProcessSupervisor) Run(ctx context.Context, exe string, args []stri
 	var stderrBuf bytes.Buffer
 	cmd := exec.Command(exe, args...)
 	cmd.Stdin = stdinR
+	cmd.Stdout = io.Discard
 	if stdout != nil {
 		cmd.Stdout = stdout
-	} else {
-		cmd.Stdout = io.Discard
 	}
 	cmd.Stderr = &stderrBuf
 	cmd.Env = filterOutEnv(os.Environ(), "LD_LIBRARY_PATH", "LD_PRELOAD")
@@ -168,16 +164,12 @@ func (s linuxProcessSupervisor) Run(ctx context.Context, exe string, args []stri
 		doneCh <- cmd.Wait()
 	}()
 
-	grace := s.gracePeriod
-	if grace <= 0 {
-		grace = 5 * time.Second
-	}
+	grace := cmp.Or(s.gracePeriod, 5*time.Second)
 
 	select {
 	case err := <-doneCh:
 		if err != nil {
-			detail := bytes.TrimSpace(stderrBuf.Bytes())
-			if len(detail) > 0 {
+			if detail := bytes.TrimSpace(stderrBuf.Bytes()); len(detail) > 0 {
 				return fmt.Errorf("Linux KVM VM failed: %w: %s", err, detail)
 			}
 			return fmt.Errorf("Linux KVM VM failed: %w", err)
@@ -201,14 +193,8 @@ func (s linuxProcessSupervisor) Run(ctx context.Context, exe string, args []stri
 func filterOutEnv(env []string, dropKeys ...string) []string {
 	out := make([]string, 0, len(env))
 	for _, entry := range env {
-		drop := false
-		for _, k := range dropKeys {
-			if strings.HasPrefix(entry, k+"=") {
-				drop = true
-				break
-			}
-		}
-		if !drop {
+		key, _, _ := strings.Cut(entry, "=")
+		if !slices.Contains(dropKeys, key) {
 			out = append(out, entry)
 		}
 	}
