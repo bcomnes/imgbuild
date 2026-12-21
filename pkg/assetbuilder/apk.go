@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/rsa"
@@ -181,11 +182,8 @@ func (idx *APKIndex) ResolveDependencies(rootNames []string) ([]APKPackage, erro
 }
 
 func stripAPKConstraint(token string) string {
-	for i := range len(token) {
-		switch token[i] {
-		case '=', '<', '>', '~':
-			return token[:i]
-		}
+	if i := strings.IndexAny(token, "=<>~"); i >= 0 {
+		return token[:i]
 	}
 	return token
 }
@@ -203,10 +201,7 @@ func FetchAPKIndex(ctx context.Context, client *http.Client, mirror, version, al
 // FetchAPKIndexWithOptions downloads, RSA-verifies, caches with TTL/conditional revalidation,
 // and parses APKINDEX.tar.gz for the requested Alpine repositories.
 func FetchAPKIndexWithOptions(ctx context.Context, mirror, version, alpineArch string, repos []string, opts FetchAPKIndexOptions) (*APKIndex, error) {
-	client := opts.HTTPClient
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client := cmp.Or(opts.HTTPClient, http.DefaultClient)
 	ttl := opts.TTL
 	if ttl <= 0 {
 		ttl = DefaultAPKIndexTTL
@@ -310,12 +305,8 @@ func fetchVerifiedRepoIndex(
 
 	if resp.StatusCode == http.StatusNotModified && hasValid {
 		meta.FetchedAt = now
-		if etag := resp.Header.Get("ETag"); etag != "" {
-			meta.ETag = etag
-		}
-		if lm := resp.Header.Get("Last-Modified"); lm != "" {
-			meta.LastModified = lm
-		}
+		meta.ETag = cmp.Or(resp.Header.Get("ETag"), meta.ETag)
+		meta.LastModified = cmp.Or(resp.Header.Get("Last-Modified"), meta.LastModified)
 		writeAPKIndexMeta(metaPath, meta)
 		return cachedData, nil
 	}
@@ -409,9 +400,7 @@ func writeFileAtomic(dst string, data []byte, mode os.FileMode) error {
 // DownloadAPK downloads an .apk package, verifies its checksum against pkg.Checksum
 // and .PKGINFO datahash, and caches it under cacheDir if non-empty.
 func DownloadAPK(ctx context.Context, client *http.Client, mirror, version, alpineArch string, pkg APKPackage, cacheDir string) ([]byte, error) {
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client = cmp.Or(client, http.DefaultClient)
 	var cached string
 	if cacheDir != "" {
 		cached = filepath.Join(cacheDir, version, alpineArch, pkg.Repo, pkg.Filename())

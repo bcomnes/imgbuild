@@ -3,15 +3,16 @@ package assetbuilder
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -46,14 +47,8 @@ func CheckAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string) (boo
 }
 
 func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, checkOnly bool, nowFn func() time.Time) (bool, error) {
-	mirror := opts.AlpineMirror
-	if mirror == "" {
-		mirror = DefaultAlpineMirror
-	}
-	version := opts.AlpineVersion
-	if version == "" {
-		version = DefaultAlpineVersion
-	}
+	mirror := cmp.Or(opts.AlpineMirror, DefaultAlpineMirror)
+	version := cmp.Or(opts.AlpineVersion, DefaultAlpineVersion)
 	if dstDir == "" {
 		if opts.RepoRoot == "" {
 			return false, fmt.Errorf("dstDir or RepoRoot must be set")
@@ -131,11 +126,7 @@ func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, check
 		}
 	}
 
-	names := make([]string, 0, len(keys))
-	for name := range keys {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(keys))
 
 	changed := false
 	keyRefs := make([]AlpineKeyProvenanceRef, 0, len(names))

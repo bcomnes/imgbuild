@@ -34,7 +34,7 @@ func (e BinfmtEntry) HasFixBinary() bool {
 // ParseBinfmtEntry parses the contents of a /proc/sys/fs/binfmt_misc/<name> file.
 func ParseBinfmtEntry(name, content string) BinfmtEntry {
 	entry := BinfmtEntry{Name: name}
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case line == "enabled":
@@ -94,7 +94,7 @@ func detectELFArch(path string) (string, error) {
 // stay confined to rootDir instead of pointing at the host OS.
 func resolveInRoot(rootDir, guestPath string) (string, error) {
 	cur := filepath.Clean("/" + guestPath)
-	for depth := 0; depth < 16; depth++ {
+	for range 16 {
 		hostPath := filepath.Join(rootDir, cur)
 		info, err := os.Lstat(hostPath)
 		if err != nil {

@@ -1,13 +1,14 @@
 package imgbuild
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -22,11 +23,11 @@ func SortPartitionsForMount(partitions []Partition, reverse bool) []Partition {
 		}
 	}
 
-	sort.Slice(mountable, func(i, j int) bool {
+	slices.SortFunc(mountable, func(a, b Partition) int {
 		if reverse {
-			return mountable[i].Mountpoint > mountable[j].Mountpoint
+			return cmp.Compare(b.Mountpoint, a.Mountpoint)
 		}
-		return mountable[i].Mountpoint < mountable[j].Mountpoint
+		return cmp.Compare(a.Mountpoint, b.Mountpoint)
 	})
 	return mountable
 }
@@ -82,8 +83,7 @@ func UnmountPartitions(ctx context.Context, runner CommandRunner, mounted []stri
 	}
 
 	var errs []error
-	for i := len(mounted) - 1; i >= 0; i-- {
-		mp := mounted[i]
+	for _, mp := range slices.Backward(mounted) {
 		logf(log, "Unmounting %s\n", mp)
 		if _, err := runner.Run(ctx, CmdSpec{Name: "umount", Args: []string{mp}}); err != nil {
 			errs = append(errs, fmt.Errorf("umount %s: %w", mp, err))
@@ -91,7 +91,7 @@ func UnmountPartitions(ctx context.Context, runner CommandRunner, mounted []stri
 	}
 
 	if removeRoot != "" && len(errs) == 0 {
-		if err := os.Remove(removeRoot); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(removeRoot); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("remove mount root %s: %w", removeRoot, err))
 		}
 	}

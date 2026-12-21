@@ -99,8 +99,7 @@ func TestLinuxVMBackendCustomizeStatusAndCleanup(t *testing.T) {
 
 	extractStageDir := func(args []string) string {
 		for _, a := range args {
-			if strings.HasPrefix(a, "local,id=fs_host,path=") {
-				rest := strings.TrimPrefix(a, "local,id=fs_host,path=")
+			if rest, ok := strings.CutPrefix(a, "local,id=fs_host,path="); ok {
 				pathPart, _, _ := strings.Cut(rest, ",security_model=")
 				return strings.ReplaceAll(pathPart, ",,", ",")
 			}

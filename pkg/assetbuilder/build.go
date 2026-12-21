@@ -3,6 +3,7 @@ package assetbuilder
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/rsa"
@@ -52,14 +53,8 @@ type BuildOptions struct {
 }
 
 func (o *BuildOptions) defaults() (mirror, version, alpineArch string, err error) {
-	mirror = o.AlpineMirror
-	if mirror == "" {
-		mirror = DefaultAlpineMirror
-	}
-	version = o.AlpineVersion
-	if version == "" {
-		version = DefaultAlpineVersion
-	}
+	mirror = cmp.Or(o.AlpineMirror, DefaultAlpineMirror)
+	version = cmp.Or(o.AlpineVersion, DefaultAlpineVersion)
 	switch o.Arch {
 	case "arm64":
 		alpineArch = "aarch64"

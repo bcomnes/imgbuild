@@ -2,6 +2,7 @@ package imgbuild
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"debug/elf"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/bcomnes/imgbuild/pkg/assetbuilder"
@@ -27,18 +29,11 @@ func defaultVMCPUs(configured uint) uint {
 	if configured > 0 {
 		return configured
 	}
-	n := max(runtime.NumCPU()/2, 2)
-	if n > 4 {
-		n = 4
-	}
-	return uint(n)
+	return uint(min(max(runtime.NumCPU()/2, 2), 4))
 }
 
 func defaultVMMemory(configured uint64) uint64 {
-	if configured > 0 {
-		return configured
-	}
-	return defaultVMMemoryBytes
+	return cmp.Or(configured, uint64(defaultVMMemoryBytes))
 }
 
 func validateVMArch(goArch string) error {
@@ -90,8 +85,8 @@ type vmSession struct {
 }
 
 func (s *vmSession) Cleanup() {
-	for i := len(s.cleanups) - 1; i >= 0; i-- {
-		s.cleanups[i]()
+	for _, fn := range slices.Backward(s.cleanups) {
+		fn()
 	}
 }
 

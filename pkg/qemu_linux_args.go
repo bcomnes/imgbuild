@@ -1,6 +1,7 @@
 package imgbuild
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -101,9 +102,7 @@ func buildQemuInvocation(cfg qemuRunConfig) (exe string, args []string, err erro
 
 // checkKVMAccess verifies that path (typically "/dev/kvm") exists and can be opened read/write.
 func checkKVMAccess(path string, openFn func(name string, flag int, perm os.FileMode) (*os.File, error)) error {
-	if path == "" {
-		path = "/dev/kvm"
-	}
+	path = cmp.Or(path, "/dev/kvm")
 	if openFn == nil {
 		openFn = os.OpenFile
 	}
