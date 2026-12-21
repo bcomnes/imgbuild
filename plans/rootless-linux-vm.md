@@ -5,7 +5,7 @@
 Implemented on branch `plan-rootless-linux-vm` (PR #2) with `linux/amd64` rootless KVM, `linux/arm64` build/asset verification, native Linux integration, and macOS VM smoke testing passing.
 Remaining before merging/changing defaults:
 - [ ] Verify live `linux/arm64` KVM execution on a bare-metal ARM64 Linux host or self-hosted ARM64 runner (GitHub-hosted `ubuntu-24.04-arm` lacks `/dev/kvm`; keep `-backend=native` as the Linux default until verified).
-- [ ] Optional: add an explicit CLI smoke step in `scripts/ci-integration-kvm-linux.sh` invoking `./imgbuild-plain build -backend=vm` directly (to exercise static `os.Executable()` reuse and cache-key refresh on upgrade end-to-end, in addition to `go test -tags kvmintegration`).
+- [x] Add a direct `./imgbuild-plain build -backend=vm` CLI smoke step in `scripts/ci-integration-kvm-linux.sh` running outside the repo without `go` on `PATH` to exercise static `os.Executable()` reuse end-to-end.
 - [ ] Follow-up after merge/release: update the external `bcomnes/homebrew-tap` formula so Linux Homebrew builds use `go generate -tags embedassets ./...`.
 
 ## Goal
@@ -76,5 +76,5 @@ Keep native Linux builds as the default until the VM backend has been exercised 
 - [x] Unit-test flag selection, `Backend.Preflight`, isolated archive staging (hardlink, symlink resolution, `EXDEV` copy fallback), `vm/init` transport parsing, Alpine `APKINDEX` RSA signature, `.apk` checksum verification, cache TTL/conditional revalidation (including offline fallback), `SyncAlpineKeys`, QEMU argument construction, and process-group cancellation cleanup without requiring KVM.
 - [x] Run the `linux/amd64` KVM integration suite in GitHub Actions on `ubuntu-latest` (non-root, no host QEMU) covering both `go generate -tags embedassets && go build -tags embedassets` and plain `go build` auto-cache across `image.method="new"`, `image.method="existing"` with resize, foreign-arch `arm64` target on `amd64`, guest DNS, output compression/checksums, and provisioner failure.
 - [x] Run native Linux integration (`integration-linux`), `linux/arm64` builds/assets/unit tests/missing-KVM preflight (`verify-linux-arm64` on `ubuntu-24.04-arm`), and a local Apple Silicon macOS `Virtualization.framework` smoke test.
-- [ ] Run a direct `./imgbuild-plain build -backend=vm` CLI smoke step in CI to exercise static `os.Executable()` reuse and cache invalidation on binary upgrade.
+- [x] Run a direct `./imgbuild-plain build -backend=vm` CLI smoke step in CI (outside the repo and without `go` on `PATH`) to exercise static `os.Executable()` reuse end-to-end.
 - [ ] Run live `linux/arm64` KVM validation on a bare-metal ARM64 Linux host or self-hosted ARM64 runner before changing the Linux default backend.
