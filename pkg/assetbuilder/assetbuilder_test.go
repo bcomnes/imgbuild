@@ -381,10 +381,10 @@ func TestBuildQemuSystemBundle(t *testing.T) {
 	})
 
 	mainIndex := signAPKIndex(t, priv, keyName, crypto.SHA256, makeTarGZStream(t, map[string]testTarEntry{
-		"APKINDEX": {data: []byte(fmt.Sprintf("C:%s\nP:musl\nV:1.2.6-r0\nA:x86_64\np:so:libc.musl-x86_64.so.1=1\n\n", muslQ1)), mode: 0o644},
+		"APKINDEX": {data: fmt.Appendf(nil, "C:%s\nP:musl\nV:1.2.6-r0\nA:x86_64\np:so:libc.musl-x86_64.so.1=1\n\n", muslQ1), mode: 0o644},
 	}))
 	commIndex := signAPKIndex(t, priv, keyName, crypto.SHA256, makeTarGZStream(t, map[string]testTarEntry{
-		"APKINDEX": {data: []byte(fmt.Sprintf("C:%s\nP:qemu-system-x86_64\nV:11.1.4-r0\nA:x86_64\nD:so:libc.musl-x86_64.so.1\n\n", qemuQ1)), mode: 0o644},
+		"APKINDEX": {data: fmt.Appendf(nil, "C:%s\nP:qemu-system-x86_64\nV:11.1.4-r0\nA:x86_64\nD:so:libc.musl-x86_64.so.1\n\n", qemuQ1), mode: 0o644},
 	}))
 
 	files := map[string][]byte{
@@ -490,7 +490,7 @@ func TestSyncAlpineKeys(t *testing.T) {
 		"usr/share/apk/keys/s390x/alpine-devel@lists.alpinelinux.org-skip.rsa.pub":     {data: pubPEM, mode: 0o644},
 	})
 	mainIndex := signAPKIndex(t, priv, keyName, crypto.SHA256, makeTarGZStream(t, map[string]testTarEntry{
-		"APKINDEX": {data: []byte(fmt.Sprintf("C:%s\nP:alpine-keys\nV:2.7-r0\nA:noarch\n\n", keysQ1)), mode: 0o644},
+		"APKINDEX": {data: fmt.Appendf(nil, "C:%s\nP:alpine-keys\nV:2.7-r0\nA:noarch\n\n", keysQ1), mode: 0o644},
 	}))
 
 	files := map[string][]byte{
