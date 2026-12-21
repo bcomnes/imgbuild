@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Checks Alpine Linux for a newer stable release branch, updates references,
-# validates tests and embedded asset builds, and opens or replaces the update PR.
+# Checks Alpine Linux for a newer stable release branch or signing key updates,
+# updates static references, validates tests and embedded asset builds, and opens
+# or replaces any existing Alpine update PR.
 set -euo pipefail
 
 latest_ver="$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml | awk '/^[[:space:]]*version:[[:space:]]*/ { print $2; exit }')"
@@ -15,17 +16,33 @@ current_branch="$(sed -n 's/^const DefaultAlpineVersion = "\(v[0-9]\+\.[0-9]\+\)
 echo "Current Alpine branch: $current_branch"
 echo "Latest Alpine branch:  $latest_branch"
 
-if [ -z "$current_branch" ] || [ "$latest_branch" = "$current_branch" ]; then
-	echo "Alpine branch is already up to date."
+if [ -z "$current_branch" ]; then
+	echo "error: could not parse DefaultAlpineVersion from pkg/assetbuilder/apk.go" >&2
+	exit 1
+fi
+
+branch_changed=0
+if [ "$latest_branch" != "$current_branch" ]; then
+	branch_changed=1
+	current_num="${current_branch#v}"
+	latest_num="${latest_branch#v}"
+	sed -i "s/const DefaultAlpineVersion = \"${current_branch}\"/const DefaultAlpineVersion = \"${latest_branch}\"/" pkg/assetbuilder/apk.go
+	sed -i "s/Alpine Linux ${current_num}/Alpine Linux ${latest_num}/g" THIRD_PARTY_LICENSES.md
+	sed -i "s/${current_branch}/${latest_branch}/g" THIRD_PARTY_LICENSES.md
+fi
+
+# Sync static x86_64/aarch64 RSA public keys from the signature-verified alpine-keys package.
+go run ./vm/buildassets -target sync-keys -alpine-version "$latest_branch"
+
+if git diff --quiet pkg/assetbuilder/apk.go pkg/assetbuilder/alpine_keys.go THIRD_PARTY_LICENSES.md; then
+	echo "Alpine branch and static signing keys are already up to date."
 	exit 0
 fi
 
-current_num="${current_branch#v}"
-latest_num="${latest_branch#v}"
-
-sed -i "s/const DefaultAlpineVersion = \"${current_branch}\"/const DefaultAlpineVersion = \"${latest_branch}\"/" pkg/assetbuilder/apk.go
-sed -i "s/Alpine Linux ${current_num}/Alpine Linux ${latest_num}/g" THIRD_PARTY_LICENSES.md
-sed -i "s/${current_branch}/${latest_branch}/g" THIRD_PARTY_LICENSES.md
+keys_changed=0
+if ! git diff --quiet pkg/assetbuilder/alpine_keys.go; then
+	keys_changed=1
+fi
 
 go test ./...
 go generate -tags embedassets ./...
@@ -33,17 +50,25 @@ CGO_ENABLED=0 go build -tags embedassets -o ./imgbuild .
 rm -f ./imgbuild
 
 branch="chore/alpine-${latest_branch}"
-title="Bump Alpine Linux asset branch to ${latest_branch}"
-body="Updates \`DefaultAlpineVersion\` and \`THIRD_PARTY_LICENSES.md\` from ${current_branch} to ${latest_branch} and verifies signed \`APKINDEX\` asset generation and embedded builds."
+if [ "$branch_changed" -eq 1 ] && [ "$keys_changed" -eq 1 ]; then
+	title="Bump Alpine Linux asset branch to ${latest_branch} and sync signing keys"
+	body="Updates \`DefaultAlpineVersion\`, static Alpine signing keys (\`pkg/assetbuilder/alpine_keys.go\`), and \`THIRD_PARTY_LICENSES.md\` from ${current_branch} to ${latest_branch}, and verifies signed \`APKINDEX\` asset generation and embedded builds."
+elif [ "$branch_changed" -eq 1 ]; then
+	title="Bump Alpine Linux asset branch to ${latest_branch}"
+	body="Updates \`DefaultAlpineVersion\` and \`THIRD_PARTY_LICENSES.md\` from ${current_branch} to ${latest_branch} and verifies signed \`APKINDEX\` asset generation and embedded builds."
+else
+	title="Update static Alpine Linux signing keys (${latest_branch})"
+	body="Updates static \`x86_64\`/\`aarch64\` Alpine signing keys in \`pkg/assetbuilder/alpine_keys.go\` from the signature-verified \`alpine-keys\` package on ${latest_branch} and verifies embedded asset builds."
+fi
 
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 git checkout -B "$branch"
-git add pkg/assetbuilder/apk.go THIRD_PARTY_LICENSES.md
-git commit -m "Bump Alpine Linux asset branch from ${current_branch} to ${latest_branch}"
+git add pkg/assetbuilder/apk.go pkg/assetbuilder/alpine_keys.go THIRD_PARTY_LICENSES.md
+git commit -m "$title"
 git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
 
-existing_pr="$(gh pr list --head "$branch" --state open --json number,url --jq '.[0].number // empty')"
+existing_pr="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
 if [ -n "$existing_pr" ]; then
 	gh pr edit "$existing_pr" --title "$title" --body "$body"
 	pr_url="$(gh pr view "$existing_pr" --json url --jq '.url')"

@@ -14,15 +14,16 @@ import (
 
 func main() {
 	var (
-		target   = flag.String("target", "vm", "Asset target to build: vm, qemu, or qemu-system")
-		arch     = flag.String("arch", "arm64", "Target Go architecture: arm64 or amd64")
-		outDir   = flag.String("out", "", "Output directory for generated assets")
-		repoRoot = flag.String("repo", ".", "Path to imgbuild repository root")
-		cacheDir = flag.String("cache", "", "Optional APK download cache directory")
+		target        = flag.String("target", "vm", "Asset target to build: vm, qemu, qemu-system, or sync-keys")
+		arch          = flag.String("arch", "arm64", "Target Go architecture: arm64 or amd64")
+		outDir        = flag.String("out", "", "Output directory for generated assets (or destination file for sync-keys)")
+		repoRoot      = flag.String("repo", ".", "Path to imgbuild repository root")
+		cacheDir      = flag.String("cache", "", "Optional APK download cache directory")
+		alpineVersion = flag.String("alpine-version", "", "Optional Alpine release branch override (defaults to DefaultAlpineVersion)")
 	)
 	flag.Parse()
 
-	if *outDir == "" {
+	if *target != "sync-keys" && *outDir == "" {
 		fmt.Fprintln(os.Stderr, "error: -out is required")
 		os.Exit(2)
 	}
@@ -34,11 +35,12 @@ func main() {
 	}
 
 	opts := assetbuilder.BuildOptions{
-		RepoRoot:  *repoRoot,
-		Arch:      *arch,
-		OutputDir: *outDir,
-		CacheDir:  *cacheDir,
-		Log:       os.Stdout,
+		RepoRoot:      *repoRoot,
+		Arch:          *arch,
+		OutputDir:     *outDir,
+		CacheDir:      *cacheDir,
+		AlpineVersion: *alpineVersion,
+		Log:           os.Stdout,
 	}
 
 	ctx := context.Background()
@@ -50,8 +52,18 @@ func main() {
 		err = assetbuilder.BuildQemuBundle(ctx, opts)
 	case "qemu-system":
 		err = assetbuilder.BuildQemuSystemBundle(ctx, opts)
+	case "sync-keys":
+		var changed bool
+		changed, err = assetbuilder.SyncAlpineKeys(ctx, opts, *outDir)
+		if err == nil {
+			if changed {
+				fmt.Println("Updated static Alpine signing keys")
+			} else {
+				fmt.Println("Static Alpine signing keys are already up to date")
+			}
+		}
 	default:
-		fmt.Fprintf(os.Stderr, "error: unsupported -target %q (expected vm, qemu, or qemu-system)\n", *target)
+		fmt.Fprintf(os.Stderr, "error: unsupported -target %q (expected vm, qemu, qemu-system, or sync-keys)\n", *target)
 		os.Exit(2)
 	}
 	if err != nil {

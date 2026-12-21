@@ -10,8 +10,10 @@ import (
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -465,6 +467,84 @@ func TestBuildQemuSystemBundle(t *testing.T) {
 		if _, ok := got[unwanted]; ok {
 			t.Errorf("bundle unexpectedly included %q", unwanted)
 		}
+	}
+}
+
+func TestSyncAlpineKeys(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const keyName = "test.rsa.pub"
+	keys := map[string]*rsa.PublicKey{keyName: &priv.PublicKey}
+
+	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
+
+	keysAPK, keysQ1, _ := makeSignedTestAPK(t, priv, keyName, map[string]testTarEntry{
+		"usr/share/apk/keys/x86_64/alpine-devel@lists.alpinelinux.org-newx64.rsa.pub":  {data: pubPEM, mode: 0o644},
+		"usr/share/apk/keys/aarch64/alpine-devel@lists.alpinelinux.org-newarm.rsa.pub": {data: pubPEM, mode: 0o644},
+		"usr/share/apk/keys/s390x/alpine-devel@lists.alpinelinux.org-skip.rsa.pub":     {data: pubPEM, mode: 0o644},
+	})
+	mainIndex := signAPKIndex(t, priv, keyName, crypto.SHA256, makeTarGZStream(t, map[string]testTarEntry{
+		"APKINDEX": {data: []byte(fmt.Sprintf("C:%s\nP:alpine-keys\nV:2.7-r0\nA:noarch\n\n", keysQ1)), mode: 0o644},
+	}))
+
+	files := map[string][]byte{
+		"/v3.26/main/x86_64/APKINDEX.tar.gz":        mainIndex,
+		"/v3.26/main/x86_64/alpine-keys-2.7-r0.apk": keysAPK,
+	}
+	client := newMockHTTPClient(func(r *http.Request) *http.Response {
+		rec := httptest.NewRecorder()
+		b, ok := files[r.URL.Path]
+		if !ok {
+			rec.WriteHeader(http.StatusNotFound)
+			return rec.Result()
+		}
+		_, _ = rec.Write(b)
+		return rec.Result()
+	})
+
+	dst := filepath.Join(t.TempDir(), "alpine_keys.go")
+	opts := BuildOptions{
+		AlpineMirror:  "https://mirror.test",
+		AlpineVersion: "v3.26",
+		CacheDir:      t.TempDir(),
+		APKIndexKeys:  keys,
+		HTTPClient:    client,
+	}
+
+	changed, err := SyncAlpineKeys(context.Background(), opts, dst)
+	if err != nil {
+		t.Fatalf("SyncAlpineKeys failed: %v", err)
+	}
+	if !changed {
+		t.Fatal("expected changed=true on initial write")
+	}
+
+	raw, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(raw)
+	if !strings.Contains(content, "alpine-devel@lists.alpinelinux.org-newx64.rsa.pub") ||
+		!strings.Contains(content, "alpine-devel@lists.alpinelinux.org-newarm.rsa.pub") {
+		t.Fatalf("generated alpine_keys.go missing expected keys:\n%s", content)
+	}
+	if strings.Contains(content, "alpine-devel@lists.alpinelinux.org-skip.rsa.pub") {
+		t.Fatalf("generated alpine_keys.go unexpectedly included s390x key:\n%s", content)
+	}
+
+	// Second call with same upstream keys must be a no-op.
+	changed, err = SyncAlpineKeys(context.Background(), opts, dst)
+	if err != nil {
+		t.Fatalf("second SyncAlpineKeys failed: %v", err)
+	}
+	if changed {
+		t.Fatal("expected changed=false when keys are unchanged")
 	}
 }
 
