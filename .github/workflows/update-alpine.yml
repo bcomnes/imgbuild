@@ -1,0 +1,78 @@
+name: Update Alpine release branch
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  update-alpine:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Check latest stable Alpine release branch
+        id: alpine
+        run: |
+          latest_ver="$(curl -fsSL https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml | awk '/^[[:space:]]*version:[[:space:]]*/ { print $2; exit }')"
+          latest_branch="v$(printf '%s' "$latest_ver" | awk -F. '{ print $1 "." $2 }')"
+          current_branch="$(sed -n 's/^const DefaultAlpineVersion = "\(v[0-9]\+\.[0-9]\+\)"$/\1/p' pkg/assetbuilder/apk.go)"
+          echo "Current Alpine branch: $current_branch"
+          echo "Latest Alpine branch:  $latest_branch"
+          echo "current=$current_branch" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest_branch" >> "$GITHUB_OUTPUT"
+          if [ -n "$latest_branch" ] && [ "$latest_branch" != "$current_branch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update Alpine branch references and validate
+        if: steps.alpine.outputs.changed == 'true'
+        env:
+          CURRENT_BRANCH: ${{ steps.alpine.outputs.current }}
+          LATEST_BRANCH: ${{ steps.alpine.outputs.latest }}
+        run: |
+          current_num="${CURRENT_BRANCH#v}"
+          latest_num="${LATEST_BRANCH#v}"
+          sed -i "s/const DefaultAlpineVersion = \"${CURRENT_BRANCH}\"/const DefaultAlpineVersion = \"${LATEST_BRANCH}\"/" pkg/assetbuilder/apk.go
+          sed -i "s/Alpine Linux ${current_num}/Alpine Linux ${latest_num}/g" THIRD_PARTY_LICENSES.md
+          sed -i "s/${CURRENT_BRANCH}/${LATEST_BRANCH}/g" THIRD_PARTY_LICENSES.md
+          go test ./...
+          go generate -tags embedassets ./...
+          CGO_ENABLED=0 go build -tags embedassets -o ./imgbuild .
+          rm -f ./imgbuild
+
+      - name: Open pull request
+        if: steps.alpine.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_BRANCH: ${{ steps.alpine.outputs.current }}
+          LATEST_BRANCH: ${{ steps.alpine.outputs.latest }}
+        run: |
+          branch="chore/alpine-${LATEST_BRANCH}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add pkg/assetbuilder/apk.go THIRD_PARTY_LICENSES.md
+          git commit -m "Bump Alpine Linux asset branch from ${CURRENT_BRANCH} to ${LATEST_BRANCH}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+          if ! gh pr list --head "$branch" --state open --json number --jq 'length' | grep -q '^1$'; then
+            gh pr create \
+              --head "$branch" \
+              --title "Bump Alpine Linux asset branch to ${LATEST_BRANCH}" \
+              --body "Updates DefaultAlpineVersion and THIRD_PARTY_LICENSES.md from ${CURRENT_BRANCH} to ${LATEST_BRANCH} and verifies signed APKINDEX asset generation."
+          fi

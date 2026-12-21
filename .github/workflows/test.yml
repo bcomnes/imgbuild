@@ -39,11 +39,59 @@ jobs:
         with:
           go-version-file: go.mod
           check-latest: true
-      - name: Run Linux integration test and embedded asset build
+      - name: Run Linux native integration test and embedded asset build
         run: ./scripts/ci-integration-linux.sh
 
+  integration-kvm-linux:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Run rootless Linux KVM integration test (amd64, no host QEMU)
+        run: ./scripts/ci-integration-kvm-linux.sh
+
+  verify-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Run arm64 unit tests and embedded asset build
+        run: |
+          make test
+          go generate -tags embedassets ./...
+          CGO_ENABLED=0 go build -tags embedassets -o ./imgbuild .
+          ./imgbuild version
+          if [ ! -e /dev/kvm ]; then
+            echo "Runner lacks /dev/kvm as expected on GitHub-hosted ARM64; verifying preflight diagnostic"
+            tmpcfg="$(mktemp -d)/imgbuild.json"
+            cat > "$tmpcfg" <<'EOF'
+          {"source":{"urls":["missing.img"],"checksum_type":"none"},"image":{"path":"out.img","partitions":[{"index":1,"mountpoint":"/"}]}}
+          EOF
+            if ./imgbuild build -backend=vm "$tmpcfg" >out.log 2>&1; then
+              echo "expected -backend=vm to fail when /dev/kvm is absent" >&2
+              exit 1
+            fi
+            grep -q "/dev/kvm" out.log
+          fi
+
   automerge:
-    needs: [test, integration-linux]
+    needs: [test, integration-linux, integration-kvm-linux, verify-linux-arm64]
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && startsWith(github.head_ref, 'dependabot/github_actions/actions/') }}
     runs-on: ubuntu-latest
     permissions:
