@@ -41,10 +41,11 @@ fi
 
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+gh auth setup-git
 git checkout -B "$branch"
 git add pkg/assetbuilder/apk.go pkg/assetbuilder/keys THIRD_PARTY_LICENSES.md
 git commit -m "$title"
-git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+git push --force "https://github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
 
 existing_pr="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')"
 if [ -n "$existing_pr" ]; then
@@ -57,6 +58,6 @@ fi
 # Close and clean up any older open Alpine update PRs targeting a previous branch.
 gh pr list --state open --json number,headRefName --jq '.[] | select(.headRefName | startswith("chore/alpine-")) | "\(.number) \(.headRefName)"' | while read -r pr_num pr_head; do
 	if [ -n "$pr_num" ] && [ "$pr_head" != "$branch" ]; then
-		gh pr close "$pr_num" --delete-branch --comment "Superseded by ${pr_url}"
+		gh pr close "$pr_num" --delete-branch --comment "Superseded by ${pr_url}" </dev/null
 	fi
 done

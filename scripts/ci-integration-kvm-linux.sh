@@ -20,8 +20,12 @@ fi
 # permissions persist across udev events after each VM closes /dev/kvm.
 if [ "${IMGBUILD_IN_KVM_GROUP:-}" != "1" ] && { [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; }; then
 	sudo usermod -aG kvm "$USER"
-	exec env IMGBUILD_IN_KVM_GROUP=1 sg kvm -c "$0"
+	self_cmd="$(printf '%q' "$0")"
+	exec env IMGBUILD_IN_KVM_GROUP=1 sg kvm -c "$self_cmd"
 fi
+
+PLAIN_CACHE=""
+trap 'rm -rf "${PLAIN_CACHE}" ./imgbuild-embedded ./imgbuild-plain' EXIT
 
 # 1. Self-contained offline build via go generate + -tags embedassets.
 go generate -tags embedassets ./...
@@ -33,7 +37,6 @@ IMGBUILD_EXPECT_NO_HOST_QEMU=1 go test -v -tags "kvmintegration embedassets" -ru
 # 2. Plain go build (no pre-build step, Option 1 auto-cache on first run) + standalone CLI smoke test.
 CGO_ENABLED=0 go build -o ./imgbuild-plain .
 PLAIN_CACHE="$(mktemp -d)"
-trap 'rm -rf "$PLAIN_CACHE" ./imgbuild-embedded ./imgbuild-plain' EXIT
 
 IMGBUILD_EXPECT_NO_HOST_QEMU=1 IMGBUILD_TEST_CACHE_DIR="$PLAIN_CACHE" IMGBUILD_PLAIN_BIN="$PWD/imgbuild-plain" \
 	go test -v -tags kvmintegration -run 'TestLinuxKVM(Integration|PlainCLISmoke)' ./pkg
