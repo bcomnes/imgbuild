@@ -1,4 +1,4 @@
-.PHONY: all assets assets-qemu-amd64 assets-qemu-arm64 assets-qemu-system-amd64 assets-qemu-system-arm64 assets-vm-amd64 assets-vm-arm64 build build-embedded deps dev generate generate-embedded help test version vet
+.PHONY: all assets assets-qemu-amd64 assets-qemu-arm64 assets-qemu-system-amd64 assets-qemu-system-arm64 assets-vm-amd64 assets-vm-arm64 build build-embedded deps dev generate generate-embedded help test update-alpine version vet
 
 CHECK_FILES ?= $$(go list ./... | grep -v /vendor/)
 UNAME_S := $(shell uname -s)
@@ -51,6 +51,9 @@ generate: ## Run code generation
 
 test: ## Run tests
 	go test -v $(CHECK_FILES)
+
+update-alpine: ## Check and apply Alpine Linux release branch and signing key updates locally
+	./scripts/update-alpine.sh
 
 vet: ## Run go vet
 	go vet ./...

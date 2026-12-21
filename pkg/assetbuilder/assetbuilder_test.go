@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -485,9 +486,12 @@ func TestSyncAlpineKeys(t *testing.T) {
 	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
 
 	keysAPK, keysQ1, _ := makeSignedTestAPK(t, priv, keyName, map[string]testTarEntry{
-		"usr/share/apk/keys/x86_64/alpine-devel@lists.alpinelinux.org-newx64.rsa.pub":  {data: pubPEM, mode: 0o644},
-		"usr/share/apk/keys/aarch64/alpine-devel@lists.alpinelinux.org-newarm.rsa.pub": {data: pubPEM, mode: 0o644},
-		"usr/share/apk/keys/s390x/alpine-devel@lists.alpinelinux.org-skip.rsa.pub":     {data: pubPEM, mode: 0o644},
+		"usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-newx64.rsa.pub":         {data: pubPEM, mode: 0o644},
+		"usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-newarm.rsa.pub":         {data: pubPEM, mode: 0o644},
+		"usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-skip.rsa.pub":           {data: pubPEM, mode: 0o644},
+		"usr/share/apk/keys/x86_64/alpine-devel@lists.alpinelinux.org-newx64.rsa.pub":  {symlink: "../alpine-devel@lists.alpinelinux.org-newx64.rsa.pub"},
+		"usr/share/apk/keys/aarch64/alpine-devel@lists.alpinelinux.org-newarm.rsa.pub": {symlink: "../alpine-devel@lists.alpinelinux.org-newarm.rsa.pub"},
+		"usr/share/apk/keys/s390x/alpine-devel@lists.alpinelinux.org-skip.rsa.pub":     {symlink: "../alpine-devel@lists.alpinelinux.org-skip.rsa.pub"},
 	})
 	mainIndex := signAPKIndex(t, priv, keyName, crypto.SHA256, makeTarGZStream(t, map[string]testTarEntry{
 		"APKINDEX": {data: fmt.Appendf(nil, "C:%s\nP:alpine-keys\nV:2.7-r0\nA:noarch\n\n", keysQ1), mode: 0o644},
@@ -523,6 +527,18 @@ func TestSyncAlpineKeys(t *testing.T) {
 		HTTPClient:    client,
 	}
 
+	// CheckAlpineKeys must detect pending updates without modifying disk.
+	pending, err := CheckAlpineKeys(context.Background(), opts, dstDir)
+	if err != nil {
+		t.Fatalf("CheckAlpineKeys failed: %v", err)
+	}
+	if !pending {
+		t.Fatal("expected CheckAlpineKeys=true before sync")
+	}
+	if _, err := os.Stat(staleKey); err != nil {
+		t.Fatalf("CheckAlpineKeys must not remove files on disk: %v", err)
+	}
+
 	changed, err := SyncAlpineKeys(context.Background(), opts, dstDir)
 	if err != nil {
 		t.Fatalf("SyncAlpineKeys failed: %v", err)
@@ -550,13 +566,33 @@ func TestSyncAlpineKeys(t *testing.T) {
 		t.Fatalf("expected retired key to be removed")
 	}
 
-	// Second call with same upstream keys must be a no-op.
+	provRaw, err := os.ReadFile(filepath.Join(dstDir, "provenance.json"))
+	if err != nil {
+		t.Fatalf("missing provenance.json: %v", err)
+	}
+	var prov AlpineKeysProvenance
+	if err := json.Unmarshal(provRaw, &prov); err != nil {
+		t.Fatalf("parse provenance.json: %v", err)
+	}
+	if prov.AlpineVersion != "v3.26" || prov.Package != "alpine-keys-2.7-r0.apk" || prov.UpdatedAt == "" || len(prov.Keys) != 2 {
+		t.Fatalf("unexpected provenance: %+v", prov)
+	}
+
+	// Second call with same upstream keys must be a no-op and preserve provenance.json.
+	pending, err = CheckAlpineKeys(context.Background(), opts, dstDir)
+	if err != nil || pending {
+		t.Fatalf("CheckAlpineKeys after sync = (%v, %v), want (false, nil)", pending, err)
+	}
 	changed, err = SyncAlpineKeys(context.Background(), opts, dstDir)
 	if err != nil {
 		t.Fatalf("second SyncAlpineKeys failed: %v", err)
 	}
 	if changed {
-		t.Fatal("expected changed=false when keys are unchanged")
+		t.Fatal("expected changed=false when keys and provenance are unchanged")
+	}
+	provRawAfter, err := os.ReadFile(filepath.Join(dstDir, "provenance.json"))
+	if err != nil || !bytes.Equal(provRaw, provRawAfter) {
+		t.Fatalf("provenance.json unexpectedly changed on no-op sync")
 	}
 }
 

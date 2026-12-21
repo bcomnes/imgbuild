@@ -20,6 +20,7 @@ func main() {
 		repoRoot      = flag.String("repo", ".", "Path to imgbuild repository root")
 		cacheDir      = flag.String("cache", "", "Optional APK download cache directory")
 		alpineVersion = flag.String("alpine-version", "", "Optional Alpine release branch override (defaults to DefaultAlpineVersion)")
+		checkOnly     = flag.Bool("check", false, "For sync-keys, check for updates without modifying files (exits 1 if updates are available)")
 	)
 	flag.Parse()
 
@@ -54,12 +55,23 @@ func main() {
 		err = assetbuilder.BuildQemuSystemBundle(ctx, opts)
 	case "sync-keys":
 		var changed bool
-		changed, err = assetbuilder.SyncAlpineKeys(ctx, opts, *outDir)
-		if err == nil {
-			if changed {
-				fmt.Println("Updated static Alpine signing keys")
-			} else {
-				fmt.Println("Static Alpine signing keys are already up to date")
+		if *checkOnly {
+			changed, err = assetbuilder.CheckAlpineKeys(ctx, opts, *outDir)
+			if err == nil {
+				if changed {
+					fmt.Println("Static Alpine signing keys or provenance have updates available")
+					os.Exit(10)
+				}
+				fmt.Println("Static Alpine signing keys are up to date")
+			}
+		} else {
+			changed, err = assetbuilder.SyncAlpineKeys(ctx, opts, *outDir)
+			if err == nil {
+				if changed {
+					fmt.Println("Updated static Alpine signing keys and provenance")
+				} else {
+					fmt.Println("Static Alpine signing keys are already up to date")
+				}
 			}
 		}
 	default:
