@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,11 +58,12 @@ func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, check
 	}
 
 	idx, err := FetchAPKIndexWithOptions(ctx, mirror, version, "x86_64", []string{"main"}, FetchAPKIndexOptions{
-		HTTPClient: opts.HTTPClient,
-		CacheDir:   opts.CacheDir,
-		Keys:       opts.APKIndexKeys,
-		TTL:        opts.APKIndexTTL,
-		Log:        opts.Log,
+		HTTPClient:      opts.HTTPClient,
+		CacheDir:        opts.CacheDir,
+		Keys:            opts.APKIndexKeys,
+		TTL:             opts.APKIndexTTL,
+		ForceRevalidate: true,
+		Log:             opts.Log,
 	})
 	if err != nil {
 		return false, fmt.Errorf("fetch verified Alpine index for alpine-keys: %w", err)
@@ -90,12 +92,17 @@ func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, check
 			copied := append([]byte(nil), data...)
 			regFiles[name] = copied
 			if isTargetArch {
-				wantedLinks[filepath.Base(name)] = name
+				wantedLinks[path.Base(name)] = name
 			}
 		case tar.TypeSymlink:
 			if isTargetArch {
-				target := filepath.ToSlash(filepath.Clean(filepath.Join(filepath.Dir(name), hdr.Linkname)))
-				wantedLinks[filepath.Base(name)] = cleanCPIOName(target)
+				var target string
+				if path.IsAbs(hdr.Linkname) {
+					target = cleanCPIOName(hdr.Linkname)
+				} else {
+					target = cleanCPIOName(path.Join(path.Dir(name), hdr.Linkname))
+				}
+				wantedLinks[path.Base(name)] = target
 			}
 		}
 		return nil

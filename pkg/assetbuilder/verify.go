@@ -88,25 +88,45 @@ func splitGzipStreams(data []byte) ([]gzipStream, error) {
 // VerifyAPKIndexSignature verifies the Alpine RSA signature stream on APKINDEX.tar.gz
 // against keys (defaulting to DefaultAlpineKeys when nil).
 func VerifyAPKIndexSignature(indexGZ []byte, keys map[string]*rsa.PublicKey) error {
+	_, err := verifyAndSplitAPKIndex(indexGZ, keys)
+	return err
+}
+
+func verifyAndExtractAPKIndex(indexGZ []byte, keys map[string]*rsa.PublicKey) ([]byte, error) {
+	indexTar, err := verifyAndSplitAPKIndex(indexGZ, keys)
+	if err != nil {
+		return nil, err
+	}
+	data, ok, err := readFileFromTar(indexTar, "APKINDEX")
+	if err != nil {
+		return nil, fmt.Errorf("read APKINDEX entry: %w", err)
+	}
+	if !ok {
+		return nil, errors.New("APKINDEX entry not found in verified index stream")
+	}
+	return data, nil
+}
+
+func verifyAndSplitAPKIndex(indexGZ []byte, keys map[string]*rsa.PublicKey) ([]byte, error) {
 	if len(keys) == 0 {
 		var err error
 		keys, err = DefaultAlpineKeys()
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	streams, err := splitGzipStreams(indexGZ)
 	if err != nil {
-		return fmt.Errorf("split APKINDEX gzip streams: %w", err)
+		return nil, fmt.Errorf("split APKINDEX gzip streams: %w", err)
 	}
 	if len(streams) != 2 {
-		return fmt.Errorf("unexpected APKINDEX.tar.gz stream count (expected 2: signature + index, got %d)", len(streams))
+		return nil, fmt.Errorf("unexpected APKINDEX.tar.gz stream count (expected 2: signature + index, got %d)", len(streams))
 	}
 
 	sigName, sigBytes, err := readSignatureFromTar(streams[0].decompressed)
 	if err != nil {
-		return fmt.Errorf("read APKINDEX signature: %w", err)
+		return nil, fmt.Errorf("read APKINDEX signature: %w", err)
 	}
 
 	var (
@@ -126,17 +146,17 @@ func VerifyAPKIndexSignature(indexGZ []byte, keys map[string]*rsa.PublicKey) err
 		sum := sha1.Sum(streams[1].raw)
 		digest = sum[:]
 	default:
-		return fmt.Errorf("unsupported Alpine signature format %q", sigName)
+		return nil, fmt.Errorf("unsupported Alpine signature format %q", sigName)
 	}
 
 	pub, ok := keys[keyName]
 	if !ok {
-		return fmt.Errorf("untrusted Alpine signing key %q", keyName)
+		return nil, fmt.Errorf("untrusted Alpine signing key %q", keyName)
 	}
 	if err := rsa.VerifyPKCS1v15(pub, hashAlgo, digest, sigBytes); err != nil {
-		return fmt.Errorf("invalid Alpine signature (%s): %w", keyName, err)
+		return nil, fmt.Errorf("invalid Alpine signature (%s): %w", keyName, err)
 	}
-	return nil
+	return streams[1].decompressed, nil
 }
 
 func readSignatureFromTar(tarBytes []byte) (name string, sig []byte, err error) {
@@ -150,52 +170,50 @@ func readSignatureFromTar(tarBytes []byte) (name string, sig []byte, err error) 
 			return "", nil, err
 		}
 		clean := cleanCPIOName(hdr.Name)
-		if strings.HasPrefix(clean, ".SIGN.") && hdr.Typeflag == tar.TypeReg {
-			b, err := io.ReadAll(tr)
-			if err != nil {
-				return "", nil, err
-			}
-			return clean, b, nil
+		if hdr.Typeflag != tar.TypeReg || strings.Contains(clean, "/") || !strings.HasPrefix(clean, ".SIGN.") {
+			return "", nil, fmt.Errorf("unexpected entry %q in signature stream", hdr.Name)
 		}
+		if name != "" {
+			return "", nil, fmt.Errorf("multiple signature entries in signature stream (%q and %q)", name, clean)
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			return "", nil, err
+		}
+		name = clean
+		sig = b
 	}
-	return "", nil, errors.New("no .SIGN.* entry found in signature stream")
+	if name == "" {
+		return "", nil, errors.New("no .SIGN.* entry found in signature stream")
+	}
+	return name, sig, nil
 }
 
-// VerifyAPKChecksum verifies an Alpine .apk package's control stream against the
-// signed APKINDEX C: checksum (Q1=SHA-1, Q2=SHA-256) and verifies the data stream
-// against the SHA-256 datahash field inside .PKGINFO.
+// VerifyAPKChecksum verifies an Alpine .apk package's structure, control stream against
+// the signed APKINDEX C: checksum (Q1=SHA-1, Q2=SHA-256), and data stream against the
+// SHA-256 datahash field inside .PKGINFO.
 func VerifyAPKChecksum(apkBytes []byte, expectedChecksum string) error {
-	streams, err := splitGzipStreams(apkBytes)
+	if expectedChecksum == "" {
+		return errors.New("expected apk checksum must not be empty")
+	}
+
+	streams, controlIdx, pkgInfoBytes, err := splitAndValidateAPKStreams(apkBytes)
 	if err != nil {
-		return fmt.Errorf("split apk gzip streams: %w", err)
+		return err
 	}
 
-	controlIdx := -1
-	var pkgInfoBytes []byte
-	for i, st := range streams {
-		if b, ok, err := readFileFromTar(st.decompressed, ".PKGINFO"); err != nil {
-			return fmt.Errorf("read apk stream %d: %w", i, err)
-		} else if ok {
-			controlIdx = i
-			pkgInfoBytes = b
-			break
-		}
-	}
-	if controlIdx < 0 {
-		return errors.New("apk missing .PKGINFO control stream")
-	}
-
-	if expectedChecksum != "" {
-		if err := verifyControlChecksum(streams[controlIdx].raw, expectedChecksum); err != nil {
-			return err
-		}
+	if err := verifyControlChecksum(streams[controlIdx].raw, expectedChecksum); err != nil {
+		return err
 	}
 
 	dataHash := parsePKGInfoDataHash(pkgInfoBytes)
-	if dataHash != "" {
-		if controlIdx+1 >= len(streams) {
-			return errors.New("apk declares datahash but is missing data stream")
-		}
+	hasDataStream := controlIdx+1 < len(streams)
+	switch {
+	case !hasDataStream && dataHash != "":
+		return errors.New("apk declares datahash but is missing data stream")
+	case hasDataStream && dataHash == "":
+		return errors.New("apk has data stream but .PKGINFO is missing datahash")
+	case hasDataStream:
 		sum := sha256.Sum256(streams[controlIdx+1].raw)
 		got := hex.EncodeToString(sum[:])
 		if !strings.EqualFold(got, dataHash) {
@@ -203,6 +221,39 @@ func VerifyAPKChecksum(apkBytes []byte, expectedChecksum string) error {
 		}
 	}
 	return nil
+}
+
+// splitAndValidateAPKStreams splits an .apk into gzip streams and enforces the Alpine v2
+// layout: [optional signature stream containing only .SIGN.*], [control stream with .PKGINFO],
+// [optional data stream].
+func splitAndValidateAPKStreams(apkBytes []byte) (streams []gzipStream, controlIdx int, pkgInfoBytes []byte, err error) {
+	streams, err = splitGzipStreams(apkBytes)
+	if err != nil {
+		return nil, -1, nil, fmt.Errorf("split apk gzip streams: %w", err)
+	}
+
+	controlIdx = -1
+	for i := 0; i < len(streams) && i <= 1; i++ {
+		if b, ok, readErr := readFileFromTar(streams[i].decompressed, ".PKGINFO"); readErr != nil {
+			return nil, -1, nil, fmt.Errorf("read apk stream %d: %w", i, readErr)
+		} else if ok {
+			controlIdx = i
+			pkgInfoBytes = b
+			break
+		}
+	}
+	if controlIdx < 0 {
+		return nil, -1, nil, errors.New("apk missing .PKGINFO control stream in stream 0 or 1")
+	}
+	if controlIdx == 1 {
+		if _, _, sigErr := readSignatureFromTar(streams[0].decompressed); sigErr != nil {
+			return nil, -1, nil, fmt.Errorf("invalid apk signature stream: %w", sigErr)
+		}
+	}
+	if len(streams) > controlIdx+2 {
+		return nil, -1, nil, fmt.Errorf("unexpected trailing gzip streams in apk (got %d, max %d)", len(streams), controlIdx+2)
+	}
+	return streams, controlIdx, pkgInfoBytes, nil
 }
 
 func verifyControlChecksum(controlRaw []byte, expected string) error {

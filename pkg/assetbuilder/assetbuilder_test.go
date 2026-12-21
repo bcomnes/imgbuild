@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bcomnes/imgbuild/pkg/vmassets"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -218,10 +220,33 @@ func TestVerifyAPKIndexSignature(t *testing.T) {
 	if err := VerifyAPKIndexSignature(trailing.Bytes(), keys); err == nil {
 		t.Fatalf("expected APKINDEX with extra trailing stream to fail verification")
 	}
+
+	// Forged APKINDEX smuggled into unsigned stream 0 alongside genuine signature must fail.
+	sum := sha256.Sum256(indexStream)
+	sig, err := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	smuggledSigStream := makeTarGZStream(t, map[string]testTarEntry{
+		".SIGN.RSA256." + keyName: {data: sig, mode: 0o644},
+		"APKINDEX":                {data: []byte("P:evil\nV:9.9-r0\n\n"), mode: 0o644},
+	})
+	var smuggled bytes.Buffer
+	smuggled.Write(smuggledSigStream)
+	smuggled.Write(indexStream)
+	if err := VerifyAPKIndexSignature(smuggled.Bytes(), keys); err == nil {
+		t.Fatalf("expected APKINDEX with smuggled entry in stream 0 to fail verification")
+	}
 }
 
 func TestVerifyAPKChecksum(t *testing.T) {
-	apkBytes, q1, q2 := makeSignedTestAPK(t, nil, "", map[string]testTarEntry{
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const keyName = "test.rsa.pub"
+
+	apkBytes, q1, q2 := makeSignedTestAPK(t, priv, keyName, map[string]testTarEntry{
 		"usr/bin/hello": {data: []byte("hello-world"), mode: 0o755},
 	})
 
@@ -230,6 +255,9 @@ func TestVerifyAPKChecksum(t *testing.T) {
 	}
 	if err := VerifyAPKChecksum(apkBytes, q2); err != nil {
 		t.Fatalf("VerifyAPKChecksum(Q2) failed: %v", err)
+	}
+	if err := VerifyAPKChecksum(apkBytes, ""); err == nil {
+		t.Fatalf("expected empty expectedChecksum to fail")
 	}
 	if err := VerifyAPKChecksum(apkBytes, "Q1AAAAAAAAAAAAAAAAAAAAAAAAAAA="); err == nil {
 		t.Fatalf("expected mismatched control checksum to fail")
@@ -245,9 +273,50 @@ func TestVerifyAPKChecksum(t *testing.T) {
 	})
 	var badAPK bytes.Buffer
 	badAPK.Write(streams[0].raw)
+	badAPK.Write(streams[1].raw)
 	badAPK.Write(badData)
 	if err := VerifyAPKChecksum(badAPK.Bytes(), q1); err == nil {
 		t.Fatalf("expected tampered data stream to fail datahash verification")
+	}
+
+	// Trailing unverified 4th gzip stream must fail both VerifyAPKChecksum and ExtractAPK.
+	var trailing bytes.Buffer
+	trailing.Write(apkBytes)
+	trailing.Write(badData)
+	if err := VerifyAPKChecksum(trailing.Bytes(), q1); err == nil {
+		t.Fatalf("expected apk with extra trailing stream to fail VerifyAPKChecksum")
+	}
+	if err := ExtractAPK(trailing.Bytes(), func(*tar.Header, []byte) error { return nil }); err == nil {
+		t.Fatalf("expected apk with extra trailing stream to fail ExtractAPK")
+	}
+
+	// Smuggled payload file inside stream 0 (signature stream) must fail VerifyAPKChecksum and ExtractAPK.
+	smuggledSig := makeTarGZStream(t, map[string]testTarEntry{
+		".SIGN.RSA256." + keyName: {data: []byte("sig"), mode: 0o644},
+		"usr/bin/evil":            {data: []byte("evil"), mode: 0o755},
+	})
+	var smuggledAPK bytes.Buffer
+	smuggledAPK.Write(smuggledSig)
+	smuggledAPK.Write(streams[1].raw)
+	smuggledAPK.Write(streams[2].raw)
+	if err := VerifyAPKChecksum(smuggledAPK.Bytes(), q1); err == nil {
+		t.Fatalf("expected apk with smuggled file in stream 0 to fail VerifyAPKChecksum")
+	}
+	if err := ExtractAPK(smuggledAPK.Bytes(), func(*tar.Header, []byte) error { return nil }); err == nil {
+		t.Fatalf("expected apk with smuggled file in stream 0 to fail ExtractAPK")
+	}
+
+	// Data stream present without datahash in .PKGINFO must fail.
+	noHashCtrl := makeTarGZStream(t, map[string]testTarEntry{
+		".PKGINFO": {data: []byte("pkgname = test\n"), mode: 0o644},
+	})
+	noHashSum := sha1.Sum(noHashCtrl)
+	noHashQ1 := "Q1" + base64.StdEncoding.EncodeToString(noHashSum[:])
+	var noHashAPK bytes.Buffer
+	noHashAPK.Write(noHashCtrl)
+	noHashAPK.Write(streams[2].raw)
+	if err := VerifyAPKChecksum(noHashAPK.Bytes(), noHashQ1); err == nil {
+		t.Fatalf("expected apk with data stream but missing datahash to fail")
 	}
 }
 
@@ -363,6 +432,32 @@ func TestFetchAPKIndexTTLRevalidationAndOfflineFallback(t *testing.T) {
 	if idx.ByName["demo"].Version != "1.0-r1" {
 		t.Fatalf("offline fallback version = %q, want 1.0-r1", idx.ByName["demo"].Version)
 	}
+
+	// 6. ForceRevalidate bypasses fresh TTL and sends conditional revalidation.
+	returnError.Store(false)
+	hitsBefore := hits.Load()
+	forceOpts := opts
+	forceOpts.ForceRevalidate = true
+	if _, err := FetchAPKIndexWithOptions(context.Background(), "https://mirror.test", "v3.25", "x86_64", []string{"main"}, forceOpts); err != nil {
+		t.Fatalf("ForceRevalidate failed: %v", err)
+	}
+	if hits.Load() != hitsBefore+1 {
+		t.Fatalf("expected ForceRevalidate to send HTTP request; hits = %d, want %d", hits.Load(), hitsBefore+1)
+	}
+
+	// 7. Context cancellation during revalidation must propagate context.Canceled instead of falling back to cache.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	cancelOpts := opts
+	cancelOpts.ForceRevalidate = true
+	cancelOpts.HTTPClient = &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, r.Context().Err()
+		}),
+	}
+	if _, err := FetchAPKIndexWithOptions(canceledCtx, "https://mirror.test", "v3.25", "x86_64", []string{"main"}, cancelOpts); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled revalidation error = %v, want context.Canceled", err)
+	}
 }
 
 func TestBuildQemuSystemBundle(t *testing.T) {
@@ -375,13 +470,14 @@ func TestBuildQemuSystemBundle(t *testing.T) {
 
 	muslAPK, muslQ1, _ := makeSignedTestAPK(t, priv, keyName, map[string]testTarEntry{
 		"lib/libc.musl-x86_64.so.1": {data: []byte("musl-libc"), mode: 0o755},
-		"lib/ld-musl-x86_64.so.1":   {symlink: "libc.musl-x86_64.so.1"},
+		"lib/ld-musl-x86_64.so.1":   {symlink: "/lib/libc.musl-x86_64.so.1"},
 		"usr/share/doc/musl/README": {data: []byte("docs"), mode: 0o644},
 	})
 	qemuAPK, qemuQ1, _ := makeSignedTestAPK(t, priv, keyName, map[string]testTarEntry{
 		"usr/bin/qemu-system-x86_64":       {data: []byte("qemu-bin"), mode: 0o755},
 		"usr/bin/qemu-unrelated":           {data: []byte("skip-me"), mode: 0o755},
 		"usr/lib/libslirp.so.0":            {data: []byte("slirp"), mode: 0o755},
+		"usr/lib/libslirp-alias.so.0":      {hardlink: "usr/lib/libslirp.so.0"},
 		"usr/lib/libstatic.a":              {data: []byte("static-lib"), mode: 0o644},
 		"usr/share/qemu/bios-256k.bin":     {data: []byte("bios"), mode: 0o644},
 		"usr/share/qemu/linuxboot_dma.bin": {data: []byte("dma"), mode: 0o644},
@@ -456,6 +552,7 @@ func TestBuildQemuSystemBundle(t *testing.T) {
 		"lib/libc.musl-x86_64.so.1",
 		"lib/ld-musl-x86_64.so.1",
 		"usr/lib/libslirp.so.0",
+		"usr/lib/libslirp-alias.so.0",
 		"usr/share/qemu/bios-256k.bin",
 		"usr/share/qemu/linuxboot_dma.bin",
 	} {
@@ -464,7 +561,7 @@ func TestBuildQemuSystemBundle(t *testing.T) {
 		}
 	}
 	if got["lib/ld-musl-x86_64.so.1"].Linkname != "libc.musl-x86_64.so.1" {
-		t.Errorf("symlink target = %q, want libc.musl-x86_64.so.1", got["lib/ld-musl-x86_64.so.1"].Linkname)
+		t.Errorf("normalized symlink target = %q, want libc.musl-x86_64.so.1", got["lib/ld-musl-x86_64.so.1"].Linkname)
 	}
 	for _, unwanted := range []string{
 		"usr/bin/qemu-unrelated",
@@ -476,6 +573,16 @@ func TestBuildQemuSystemBundle(t *testing.T) {
 		if _, ok := got[unwanted]; ok {
 			t.Errorf("bundle unexpectedly included %q", unwanted)
 		}
+	}
+
+	// Verify the normalized bundle round-trips cleanly through vmassets.MaterializeQemuSystem.
+	mat, err := vmassets.MaterializeQemuSystem(t.TempDir(), "amd64", raw)
+	if err != nil {
+		t.Fatalf("MaterializeQemuSystem round-trip failed: %v", err)
+	}
+	aliasBytes, err := os.ReadFile(filepath.Join(mat.RootDir, "usr", "lib", "libslirp-alias.so.0"))
+	if err != nil || string(aliasBytes) != "slirp" {
+		t.Fatalf("hardlink materialized content = (%q, %v), want slirp", aliasBytes, err)
 	}
 }
 
@@ -619,9 +726,10 @@ func newMockHTTPClient(fn func(*http.Request) *http.Response) *http.Client {
 }
 
 type testTarEntry struct {
-	data    []byte
-	mode    int64
-	symlink string
+	data     []byte
+	mode     int64
+	symlink  string
+	hardlink string
 }
 
 func makeTarGZStream(t *testing.T, entries map[string]testTarEntry) []byte {
@@ -631,14 +739,22 @@ func makeTarGZStream(t *testing.T, entries map[string]testTarEntry) []byte {
 	tw := tar.NewWriter(gw)
 	for name, e := range entries {
 		var hdr tar.Header
-		if e.symlink != "" {
+		switch {
+		case e.symlink != "":
 			hdr = tar.Header{
 				Name:     name,
 				Typeflag: tar.TypeSymlink,
 				Mode:     0o777,
 				Linkname: e.symlink,
 			}
-		} else {
+		case e.hardlink != "":
+			hdr = tar.Header{
+				Name:     name,
+				Typeflag: tar.TypeLink,
+				Mode:     0o644,
+				Linkname: e.hardlink,
+			}
+		default:
 			mode := e.mode
 			if mode == 0 {
 				mode = 0o644
@@ -653,7 +769,7 @@ func makeTarGZStream(t *testing.T, entries map[string]testTarEntry) []byte {
 		if err := tw.WriteHeader(&hdr); err != nil {
 			t.Fatal(err)
 		}
-		if e.symlink == "" && len(e.data) > 0 {
+		if e.symlink == "" && e.hardlink == "" && len(e.data) > 0 {
 			if _, err := tw.Write(e.data); err != nil {
 				t.Fatal(err)
 			}

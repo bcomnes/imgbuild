@@ -20,7 +20,7 @@ func main() {
 		repoRoot      = flag.String("repo", ".", "Path to imgbuild repository root")
 		cacheDir      = flag.String("cache", "", "Optional APK download cache directory")
 		alpineVersion = flag.String("alpine-version", "", "Optional Alpine release branch override (defaults to DefaultAlpineVersion)")
-		checkOnly     = flag.Bool("check", false, "For sync-keys, check for updates without modifying files (exits 1 if updates are available)")
+		checkOnly     = flag.Bool("check", false, "For sync-keys, check for updates without modifying files (exits 10 if updates are available)")
 	)
 	flag.Parse()
 

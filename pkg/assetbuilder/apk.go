@@ -5,7 +5,6 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
-	"compress/gzip"
 	"context"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -64,6 +63,9 @@ type FetchAPKIndexOptions struct {
 	Keys map[string]*rsa.PublicKey
 	// TTL overrides DefaultAPKIndexTTL when positive.
 	TTL time.Duration
+	// ForceRevalidate skips the fresh-TTL short-circuit and always performs a
+	// conditional upstream revalidation (If-None-Match / If-Modified-Since).
+	ForceRevalidate bool
 	// Now optionally overrides time.Now for unit testing.
 	Now func() time.Time
 	// Log optionally receives cache revalidation warnings.
@@ -223,7 +225,7 @@ func FetchAPKIndexWithOptions(ctx context.Context, mirror, version, alpineArch s
 	digestHasher := sha256.New()
 
 	for _, repo := range repos {
-		data, err := fetchVerifiedRepoIndex(ctx, client, mirror, version, alpineArch, repo, opts.CacheDir, keys, ttl, nowFn, opts.Log)
+		data, indexText, err := fetchVerifiedRepoIndex(ctx, client, mirror, version, alpineArch, repo, opts.CacheDir, keys, ttl, opts.ForceRevalidate, nowFn, opts.Log)
 		if err != nil {
 			return nil, err
 		}
@@ -232,10 +234,6 @@ func FetchAPKIndexWithOptions(ctx context.Context, mirror, version, alpineArch s
 		_, _ = digestHasher.Write(data)
 		_, _ = digestHasher.Write([]byte{0})
 
-		indexText, err := extractFileFromTarGZ(data, "APKINDEX")
-		if err != nil {
-			return nil, fmt.Errorf("read APKINDEX (%s): %w", repo, err)
-		}
 		ParseAPKIndex(string(indexText), repo, idx)
 	}
 	idx.Digest = hex.EncodeToString(digestHasher.Sum(nil))
@@ -248,28 +246,31 @@ func fetchVerifiedRepoIndex(
 	mirror, version, alpineArch, repo, cacheDir string,
 	keys map[string]*rsa.PublicKey,
 	ttl time.Duration,
+	forceRevalidate bool,
 	nowFn func() time.Time,
 	log io.Writer,
-) ([]byte, error) {
+) (rawGZ, indexText []byte, err error) {
 	now := nowFn().UTC()
 	var (
-		cachedPath string
-		metaPath   string
-		cachedData []byte
-		meta       apkIndexCacheMeta
-		hasValid   bool
+		cachedPath      string
+		metaPath        string
+		cachedData      []byte
+		cachedIndexText []byte
+		meta            apkIndexCacheMeta
+		hasValid        bool
 	)
 
 	if cacheDir != "" {
 		cachedPath = filepath.Join(cacheDir, version, alpineArch, repo, "APKINDEX.tar.gz")
 		metaPath = cachedPath + ".meta.json"
 		if b, err := os.ReadFile(cachedPath); err == nil && len(b) > 0 {
-			if err := VerifyAPKIndexSignature(b, keys); err == nil {
+			if text, err := verifyAndExtractAPKIndex(b, keys); err == nil {
 				cachedData = b
+				cachedIndexText = text
 				hasValid = true
 				meta = readAPKIndexMeta(metaPath, cachedPath)
-				if !meta.FetchedAt.IsZero() && now.Sub(meta.FetchedAt) < ttl {
-					return cachedData, nil
+				if !forceRevalidate && !meta.FetchedAt.IsZero() && now.Sub(meta.FetchedAt) < ttl {
+					return cachedData, cachedIndexText, nil
 				}
 			} else {
 				logf(log, "warning: cached APKINDEX (%s) failed signature check; re-fetching: %v\n", repo, err)
@@ -282,7 +283,7 @@ func fetchVerifiedRepoIndex(
 	url := fmt.Sprintf("%s/%s/%s/%s/APKINDEX.tar.gz", strings.TrimRight(mirror, "/"), version, repo, alpineArch)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if hasValid {
 		if meta.ETag != "" {
@@ -295,11 +296,14 @@ func fetchVerifiedRepoIndex(
 
 	resp, err := client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 		if hasValid {
 			logf(log, "warning: failed to revalidate APKINDEX (%s); reusing verified cache: %v\n", repo, err)
-			return cachedData, nil
+			return cachedData, cachedIndexText, nil
 		}
-		return nil, fmt.Errorf("fetch %s: %w", url, err)
+		return nil, nil, fmt.Errorf("fetch %s: %w", url, err)
 	}
 	defer resp.Body.Close()
 
@@ -308,41 +312,46 @@ func fetchVerifiedRepoIndex(
 		meta.ETag = cmp.Or(resp.Header.Get("ETag"), meta.ETag)
 		meta.LastModified = cmp.Or(resp.Header.Get("Last-Modified"), meta.LastModified)
 		writeAPKIndexMeta(metaPath, meta)
-		return cachedData, nil
+		return cachedData, cachedIndexText, nil
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		if hasValid {
+		if hasValid && ctx.Err() == nil {
 			logf(log, "warning: HTTP %d revalidating APKINDEX (%s); reusing verified cache\n", resp.StatusCode, repo)
-			return cachedData, nil
+			return cachedData, cachedIndexText, nil
 		}
-		return nil, fmt.Errorf("fetch %s: HTTP %d", url, resp.StatusCode)
+		return nil, nil, fmt.Errorf("fetch %s: HTTP %d", url, resp.StatusCode)
 	}
 
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 		if hasValid {
 			logf(log, "warning: failed reading APKINDEX (%s); reusing verified cache: %v\n", repo, err)
-			return cachedData, nil
+			return cachedData, cachedIndexText, nil
 		}
-		return nil, fmt.Errorf("read %s: %w", url, err)
+		return nil, nil, fmt.Errorf("read %s: %w", url, err)
 	}
 
-	if err := VerifyAPKIndexSignature(data, keys); err != nil {
-		return nil, fmt.Errorf("verify %s: %w", url, err)
+	indexText, err = verifyAndExtractAPKIndex(data, keys)
+	if err != nil {
+		return nil, nil, fmt.Errorf("verify %s: %w", url, err)
 	}
 
 	if cachedPath != "" {
 		if err := os.MkdirAll(filepath.Dir(cachedPath), 0o755); err == nil {
-			_ = writeFileAtomic(cachedPath, data, 0o644)
-			writeAPKIndexMeta(metaPath, apkIndexCacheMeta{
-				ETag:         resp.Header.Get("ETag"),
-				LastModified: resp.Header.Get("Last-Modified"),
-				FetchedAt:    now,
-			})
+			if err := writeFileAtomic(cachedPath, data, 0o644); err == nil {
+				writeAPKIndexMeta(metaPath, apkIndexCacheMeta{
+					ETag:         resp.Header.Get("ETag"),
+					LastModified: resp.Header.Get("Last-Modified"),
+					FetchedAt:    now,
+				})
+			}
 		}
 	}
-	return data, nil
+	return data, indexText, nil
 }
 
 func readAPKIndexMeta(metaPath, cachedPath string) apkIndexCacheMeta {
@@ -432,93 +441,46 @@ func DownloadAPK(ctx context.Context, client *http.Client, mirror, version, alpi
 // APKFileHandler is invoked for each non-metadata entry inside an .apk archive.
 type APKFileHandler func(hdr *tar.Header, data []byte) error
 
-// ExtractAPK iterates over all concatenated gzip/tar streams inside an Alpine .apk file,
-// skipping APK metadata files (entries starting with ".") and invoking handler for each filesystem entry.
+// ExtractAPK extracts filesystem entries strictly from the data stream (the stream
+// following the .PKGINFO control stream) of an Alpine .apk file, skipping metadata
+// entries starting with "." and invoking handler for each entry.
 func ExtractAPK(apkBytes []byte, handler APKFileHandler) error {
-	br := bufio.NewReader(bytes.NewReader(apkBytes))
-	gz, err := gzip.NewReader(br)
+	streams, controlIdx, _, err := splitAndValidateAPKStreams(apkBytes)
 	if err != nil {
-		return fmt.Errorf("open apk gzip stream: %w", err)
+		return err
 	}
-	defer gz.Close()
+	if controlIdx+1 >= len(streams) {
+		return nil
+	}
 
+	tr := tar.NewReader(bytes.NewReader(streams[controlIdx+1].decompressed))
 	for {
-		gz.Multistream(false)
-		tr := tar.NewReader(gz)
-		for {
-			hdr, err := tr.Next()
-			if errors.Is(err, io.EOF) {
-				break
-			}
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read apk tar entry: %w", err)
+		}
+
+		clean := cleanCPIOName(hdr.Name)
+		if clean == "" || strings.HasPrefix(clean, ".") {
+			continue
+		}
+
+		var data []byte
+		if hdr.Typeflag == tar.TypeReg {
+			data, err = io.ReadAll(tr)
 			if err != nil {
-				return fmt.Errorf("read apk tar entry: %w", err)
-			}
-
-			clean := cleanCPIOName(hdr.Name)
-			if clean == "" || strings.HasPrefix(clean, ".") {
-				continue
-			}
-
-			var data []byte
-			if hdr.Typeflag == tar.TypeReg {
-				data, err = io.ReadAll(tr)
-				if err != nil {
-					return fmt.Errorf("read apk file %s: %w", clean, err)
-				}
-			}
-
-			if err := handler(hdr, data); err != nil {
-				return err
+				return fmt.Errorf("read apk file %s: %w", clean, err)
 			}
 		}
 
-		// Drain remaining padding and gzip trailer bytes so br is aligned at the next stream header.
-		if _, err := io.Copy(io.Discard, gz); err != nil {
-			return fmt.Errorf("drain apk gzip stream: %w", err)
-		}
-
-		if err := gz.Reset(br); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return fmt.Errorf("advance apk gzip stream: %w", err)
+		if err := handler(hdr, data); err != nil {
+			return err
 		}
 	}
 	return nil
-}
-
-func extractFileFromTarGZ(gzBytes []byte, targetName string) ([]byte, error) {
-	br := bufio.NewReader(bytes.NewReader(gzBytes))
-	gz, err := gzip.NewReader(br)
-	if err != nil {
-		return nil, err
-	}
-	defer gz.Close()
-
-	for {
-		gz.Multistream(false)
-		tr := tar.NewReader(gz)
-		for {
-			hdr, err := tr.Next()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				return nil, err
-			}
-			if cleanCPIOName(hdr.Name) == targetName {
-				return io.ReadAll(tr)
-			}
-		}
-		_, _ = io.Copy(io.Discard, gz)
-		if err := gz.Reset(br); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return nil, err
-		}
-	}
-	return nil, fmt.Errorf("file %q not found in tar.gz", targetName)
 }
 
 func httpGetBytes(ctx context.Context, client *http.Client, url string) ([]byte, error) {

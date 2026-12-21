@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -177,6 +178,14 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 	}
 
 	var kernelBytes []byte
+	type pkgFile struct {
+		mode uint32
+		data []byte
+	}
+	type pkgHardLink struct {
+		name   string
+		target string
+	}
 	for _, pkg := range pkgs {
 		logf(opts.Log, "  downloading %s (%s)\n", pkg.Filename(), pkg.Repo)
 		apkData, err := DownloadAPK(ctx, opts.HTTPClient, mirror, version, alpineArch, pkg, opts.CacheDir)
@@ -184,12 +193,18 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 			return err
 		}
 
+		pkgFiles := make(map[string]pkgFile)
+		var hardLinks []pkgHardLink
+
 		err = ExtractAPK(apkData, func(hdr *tar.Header, data []byte) error {
 			name := cleanCPIOName(hdr.Name)
 			// Extract kernel separately; do not include /boot inside initramfs.
 			if name == "boot/vmlinuz-virt" && hdr.Typeflag == tar.TypeReg {
 				kernelBytes = append([]byte(nil), data...)
 				return nil
+			}
+			if hdr.Typeflag == tar.TypeReg {
+				pkgFiles[name] = pkgFile{mode: uint32(hdr.Mode), data: data}
 			}
 			if strings.HasPrefix(name, "boot/") || strings.HasPrefix(name, "usr/share/doc/") || strings.HasPrefix(name, "usr/share/man/") {
 				return nil
@@ -202,11 +217,18 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 				cpio.AddFile(name, uint32(hdr.Mode), data)
 			case tar.TypeSymlink:
 				cpio.AddSymlink(name, hdr.Linkname)
+			case tar.TypeLink:
+				hardLinks = append(hardLinks, pkgHardLink{name: name, target: cleanCPIOName(hdr.Linkname)})
 			}
 			return nil
 		})
 		if err != nil {
 			return fmt.Errorf("extract %s: %w", pkg.Filename(), err)
+		}
+		for _, hl := range hardLinks {
+			if target, ok := pkgFiles[hl.target]; ok {
+				cpio.AddFile(hl.name, target.mode, target.data)
+			}
 		}
 	}
 
@@ -397,6 +419,15 @@ func BuildQemuSystemBundle(ctx context.Context, opts BuildOptions) error {
 	hasMuslLoader := false
 	wantLoader := fmt.Sprintf("lib/ld-musl-%s.so.1", alpineArch)
 
+	type qemuPkgFile struct {
+		mode int64
+		data []byte
+	}
+	type qemuHardLink struct {
+		name   string
+		target string
+	}
+
 	for _, pkg := range pkgs {
 		logf(opts.Log, "  downloading %s (%s)\n", pkg.Filename(), pkg.Repo)
 		apkData, err := DownloadAPK(ctx, opts.HTTPClient, mirror, version, alpineArch, pkg, opts.CacheDir)
@@ -404,8 +435,14 @@ func BuildQemuSystemBundle(ctx context.Context, opts BuildOptions) error {
 			return err
 		}
 
+		pkgFiles := make(map[string]qemuPkgFile)
+		var hardLinks []qemuHardLink
+
 		err = ExtractAPK(apkData, func(hdr *tar.Header, data []byte) error {
 			name := cleanCPIOName(hdr.Name)
+			if hdr.Typeflag == tar.TypeReg {
+				pkgFiles[name] = qemuPkgFile{mode: hdr.Mode & 0o777, data: data}
+			}
 			if !shouldIncludeQemuSystemFile(name, qemuBin) {
 				return nil
 			}
@@ -429,19 +466,43 @@ func BuildQemuSystemBundle(ctx context.Context, opts BuildOptions) error {
 					Size:     int64(len(copied)),
 				}, copied)
 			case tar.TypeSymlink:
+				linkname, normErr := normalizeBundleSymlink(name, hdr.Linkname)
+				if normErr != nil {
+					return normErr
+				}
 				if name == wantLoader {
 					hasMuslLoader = true
 				}
 				addEntry(name, tar.Header{
 					Typeflag: tar.TypeSymlink,
 					Mode:     0o777,
-					Linkname: hdr.Linkname,
+					Linkname: linkname,
 				}, nil)
+			case tar.TypeLink:
+				hardLinks = append(hardLinks, qemuHardLink{name: name, target: cleanCPIOName(hdr.Linkname)})
 			}
 			return nil
 		})
 		if err != nil {
 			return fmt.Errorf("extract %s: %w", pkg.Filename(), err)
+		}
+		for _, hl := range hardLinks {
+			target, ok := pkgFiles[hl.target]
+			if !ok {
+				continue
+			}
+			if hl.name == "usr/bin/"+qemuBin {
+				hasQemuBin = true
+			}
+			if hl.name == wantLoader {
+				hasMuslLoader = true
+			}
+			copied := append([]byte(nil), target.data...)
+			addEntry(hl.name, tar.Header{
+				Typeflag: tar.TypeReg,
+				Mode:     target.mode,
+				Size:     int64(len(copied)),
+			}, copied)
 		}
 	}
 
@@ -577,6 +638,31 @@ func shouldIncludeQemuSystemFile(name, qemuBin string) bool {
 		return false
 	}
 	return false
+}
+
+// normalizeBundleSymlink converts absolute symlink targets inside an Alpine package into
+// clean relative paths within the bundle root and rejects targets that escape or point at root.
+func normalizeBundleSymlink(entryPath, linkname string) (string, error) {
+	if linkname == "" {
+		return "", fmt.Errorf("symlink %q has empty target", entryPath)
+	}
+	var resolved string
+	if path.IsAbs(linkname) {
+		resolved = strings.TrimPrefix(path.Clean(linkname), "/")
+	} else {
+		resolved = path.Clean(path.Join(path.Dir(entryPath), linkname))
+	}
+	if resolved == "" || resolved == "." || resolved == ".." || strings.HasPrefix(resolved, "../") {
+		return "", fmt.Errorf("symlink %q target %q escapes bundle root", entryPath, linkname)
+	}
+	if path.IsAbs(linkname) {
+		rel, err := filepath.Rel(filepath.FromSlash(path.Dir(entryPath)), filepath.FromSlash(resolved))
+		if err != nil {
+			return "", fmt.Errorf("resolve relative symlink for %q -> %q: %w", entryPath, linkname, err)
+		}
+		return filepath.ToSlash(rel), nil
+	}
+	return linkname, nil
 }
 
 func crossCompileGuest(ctx context.Context, repoRoot, goArch string, log io.Writer) ([]byte, error) {
