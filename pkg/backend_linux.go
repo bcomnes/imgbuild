@@ -25,6 +25,17 @@ func defaultBackend() Backend {
 	}
 }
 
+func resolvePlatformBackend(name string) (Backend, error) {
+	switch name {
+	case "", "native":
+		return defaultBackend(), nil
+	case "vm":
+		return &LinuxVMBackend{}, nil
+	default:
+		return nil, fmt.Errorf("unsupported backend %q on linux (supported: native, vm)", name)
+	}
+}
+
 func defaultLinuxEmulationProvider(targetArch, cacheDir string) (string, error) {
 	gz, ok := qemuassets.Embedded(targetArch)
 	if !ok {
@@ -33,19 +44,31 @@ func defaultLinuxEmulationProvider(targetArch, cacheDir string) (string, error) 
 	return qemuassets.Materialize(targetArch, cacheDir, gz)
 }
 
+// Preflight validates root privileges, VM-flag compatibility, and required host tools
+// before downloading or modifying any disk image.
+func (b *LinuxBackend) Preflight(_ context.Context, cfg *Config, opts BuildOptions) error {
+	if opts.VMKernel != "" || opts.VMInitramfs != "" {
+		return errors.New("-vm-kernel and -vm-initramfs cannot be used with -backend=native")
+	}
+	if !b.SkipRootCheck && os.Geteuid() != 0 {
+		return errors.New("native Linux image customization requires root privileges (re-run with sudo or use -backend=vm)")
+	}
+	runner := opts.Runner
+	if runner == nil {
+		runner = OSCommandRunner{}
+	}
+	return checkLinuxHostTools(runner, cfg)
+}
+
 // Customize executes the Linux customization pipeline natively on imagePath.
 func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, imagePath string, opts BuildOptions) error {
-	if !b.SkipRootCheck && os.Geteuid() != 0 {
-		return errors.New("native Linux image customization requires root privileges (re-run with sudo)")
+	if err := b.Preflight(ctx, cfg, opts); err != nil {
+		return err
 	}
 
 	runner := opts.Runner
 	if runner == nil {
 		runner = OSCommandRunner{}
-	}
-
-	if err := checkLinuxHostTools(runner, cfg); err != nil {
-		return err
 	}
 
 	cacheDir, err := ResolveCacheDir(opts.CacheDir)

@@ -4,21 +4,15 @@ package imgbuild
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 
 	"github.com/Code-Hex/vz/v3"
-
-	"github.com/bcomnes/imgbuild/pkg/vmassets"
 )
-
-const defaultVMMemoryBytes = 2 * 1024 * 1024 * 1024 // 2 GiB
 
 // DarwinBackend customizes Linux disk images on macOS using a self-contained
 // ephemeral Linux microVM powered by Apple Virtualization.framework.
@@ -37,94 +31,73 @@ func defaultBackend() Backend {
 	return &DarwinBackend{}
 }
 
+func resolvePlatformBackend(name string) (Backend, error) {
+	switch name {
+	case "", "vm":
+		return defaultBackend(), nil
+	case "native":
+		return nil, errors.New("-backend=native is only supported on Linux; use -backend=vm or omit -backend on macOS")
+	default:
+		return nil, fmt.Errorf("unsupported backend %q on darwin (supported: vm)", name)
+	}
+}
+
+// Preflight verifies host architecture support and VM kernel/initramfs override paths
+// before downloading or modifying any disk image.
+func (b *DarwinBackend) Preflight(_ context.Context, _ *Config, opts BuildOptions) error {
+	if err := validateVMArch(runtime.GOARCH); err != nil {
+		return err
+	}
+	kernelPath := opts.VMKernel
+	if kernelPath == "" {
+		kernelPath = b.KernelPath
+	}
+	initramfsPath := opts.VMInitramfs
+	if initramfsPath == "" {
+		initramfsPath = b.InitramfsPath
+	}
+	return validateVMOverridePaths(kernelPath, initramfsPath)
+}
+
 // Customize boots an ephemeral Linux microVM with imagePath attached as /dev/vda,
 // shares staged provisioning files via VirtioFS, streams live console output,
 // and waits for clean guest shutdown.
 func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, imagePath string, opts BuildOptions) error {
+	if err := b.Preflight(ctx, cfg, opts); err != nil {
+		return err
+	}
+
 	cacheDir, err := ResolveCacheDir(opts.CacheDir)
 	if err != nil {
 		return err
 	}
 
-	kernelPath, initramfsPath, err := b.resolveVMAssets(cacheDir, opts)
+	kernelOverride := opts.VMKernel
+	if kernelOverride == "" {
+		kernelOverride = b.KernelPath
+	}
+	initramfsOverride := opts.VMInitramfs
+	if initramfsOverride == "" {
+		initramfsOverride = b.InitramfsPath
+	}
+
+	kernelPath, initramfsPath, err := resolveVMAssets(ctx, cacheDir, runtime.GOARCH, kernelOverride, initramfsOverride, opts.HTTPClient, opts.Stdout)
 	if err != nil {
 		return err
 	}
 
-	growApplied := false
-	if cfg.Image.Method != "new" && cfg.Image.SizeBytes > 0 {
-		growApplied, err = GrowImageFile(imagePath, cfg.Image.SizeBytes, opts.Stdout)
-		if err != nil {
-			return err
-		}
-	}
-
-	stageDir, err := os.MkdirTemp("", "imgbuild-vm-stage-*")
-	if err != nil {
-		return fmt.Errorf("create VM staging dir: %w", err)
-	}
-	defer os.RemoveAll(stageDir)
-
-	var sourceDir, sourceName string
-	if cfg.Image.Method == "new" && opts.SourceArchivePath != "" {
-		absSource, err := filepath.Abs(opts.SourceArchivePath)
-		if err != nil {
-			return fmt.Errorf("resolve source archive path: %w", err)
-		}
-		sourceDir = filepath.Dir(absSource)
-		sourceName = filepath.Base(absSource)
-	}
-
-	jobPath, err := StageGuestJob(cfg, stageDir, opts.NoQemu, growApplied, sourceName)
+	sess, err := prepareVMSession(cfg, imagePath, opts)
 	if err != nil {
 		return err
 	}
-	if err := setGuestJobColor(jobPath, ColorEnabled(opts.Stdout)); err != nil {
-		return err
-	}
+	defer sess.Cleanup()
 
 	logf(opts.Stdout, "Booting ephemeral Linux microVM (%s) for %s\n", runtime.GOARCH, imagePath)
-	if err := b.runMicroVM(ctx, kernelPath, initramfsPath, imagePath, stageDir, sourceDir, opts.Stdout); err != nil {
+	if err := b.runMicroVM(ctx, kernelPath, initramfsPath, imagePath, sess.StageDir, sess.SourceDir, opts.Stdout); err != nil {
 		return err
 	}
 
-	status, err := ReadGuestStatus(stageDir, "status.json")
-	if err != nil {
-		return fmt.Errorf("microVM exited without reporting status: %w", err)
-	}
-	if !status.OK {
-		return fmt.Errorf("guest customization failed: %s", status.Error)
-	}
-	return nil
-}
-
-func (b *DarwinBackend) resolveVMAssets(cacheDir string, opts BuildOptions) (kernelPath, initramfsPath string, err error) {
-	kernelPath = opts.VMKernel
-	if kernelPath == "" {
-		kernelPath = b.KernelPath
-	}
-	initramfsPath = opts.VMInitramfs
-	if initramfsPath == "" {
-		initramfsPath = b.InitramfsPath
-	}
-
-	if kernelPath != "" || initramfsPath != "" {
-		if kernelPath == "" || initramfsPath == "" {
-			return "", "", errors.New("both -vm-kernel and -vm-initramfs must be specified together")
-		}
-		return kernelPath, initramfsPath, nil
-	}
-
-	kBytes, iBytes, ok := vmassets.Embedded()
-	if !ok {
-		return "", "", errors.New("no embedded macOS microVM assets found; build with 'make assets && make build' or pass -vm-kernel and -vm-initramfs")
-	}
-
-	bundle, err := vmassets.Materialize(cacheDir, kBytes, iBytes)
-	if err != nil {
-		return "", "", err
-	}
-	return bundle.KernelPath, bundle.InitramfsPath, nil
+	return verifyGuestStatus(sess.StageDir)
 }
 
 func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPath, imagePath, stageDir, sourceDir string, stdout io.Writer) error {
@@ -137,21 +110,8 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 		return fmt.Errorf("create Linux boot loader: %w", err)
 	}
 
-	cpus := b.CPUs
-	if cpus == 0 {
-		n := runtime.NumCPU() / 2
-		if n < 2 {
-			n = 2
-		}
-		if n > 4 {
-			n = 4
-		}
-		cpus = uint(n)
-	}
-	mem := b.MemoryBytes
-	if mem == 0 {
-		mem = defaultVMMemoryBytes
-	}
+	cpus := defaultVMCPUs(b.CPUs)
+	mem := defaultVMMemory(b.MemoryBytes)
 
 	vmCfg, err := vz.NewVirtualMachineConfiguration(bootLoader, cpus, mem)
 	if err != nil {
@@ -240,7 +200,7 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	hostFS.SetDirectoryShare(hostShare)
 	fsDevices := []vz.DirectorySharingDeviceConfiguration{hostFS}
 
-	// For image.method="new", expose the downloaded rootfs archive directory read-only at /mnt/source.
+	// For image.method="new", expose the isolated read-only rootfs archive directory at /mnt/source.
 	if sourceDir != "" {
 		srcShared, err := vz.NewSharedDirectory(sourceDir, true)
 		if err != nil {
@@ -284,15 +244,13 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	}
 
 	var consoleWG sync.WaitGroup
-	consoleWG.Add(1)
-	go func() {
-		defer consoleWG.Done()
+	consoleWG.Go(func() {
 		if stdout != nil {
 			_, _ = io.Copy(stdout, consoleR)
 		} else {
 			_, _ = io.Copy(io.Discard, consoleR)
 		}
-	}()
+	})
 
 	if err := vm.Start(); err != nil {
 		_ = consoleW.Close()
@@ -331,21 +289,4 @@ done:
 	_ = consoleR.Close()
 	consoleWG.Wait()
 	return vmErr
-}
-
-func setGuestJobColor(jobPath string, enabled bool) error {
-	data, err := os.ReadFile(jobPath)
-	if err != nil {
-		return err
-	}
-	var job GuestJob
-	if err := json.Unmarshal(data, &job); err != nil {
-		return err
-	}
-	job.Color = &enabled
-	out, err := json.MarshalIndent(job, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(jobPath, out, 0o644)
 }

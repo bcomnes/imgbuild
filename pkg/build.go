@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 )
 
 // BuildOptions configures a Build run.
@@ -14,9 +15,9 @@ type BuildOptions struct {
 	CacheDir string
 	// NoQemu disables cross-architecture QEMU/binfmt setup.
 	NoQemu bool
-	// VMKernel overrides the embedded macOS microVM kernel path.
+	// VMKernel overrides the embedded microVM kernel path (macOS or Linux VM backend).
 	VMKernel string
-	// VMInitramfs overrides the embedded macOS microVM initramfs path.
+	// VMInitramfs overrides the embedded microVM initramfs path (macOS or Linux VM backend).
 	VMInitramfs string
 	// SourceArchivePath is populated internally for image.method="new" builds with the downloaded rootfs tarball path.
 	SourceArchivePath string
@@ -46,11 +47,14 @@ type BuildResult struct {
 
 // Backend executes the Linux disk-customization stage (resize, mount, chroot, provision, unmount).
 type Backend interface {
+	// Preflight validates host prerequisites, backend flags, and platform support
+	// before Build downloads or modifies any disk image.
+	Preflight(ctx context.Context, cfg *Config, opts BuildOptions) error
 	// Customize modifies imagePath in-place according to cfg.
 	Customize(ctx context.Context, cfg *Config, imagePath string, opts BuildOptions) error
 }
 
-// GuestOptions configures RunGuest inside the macOS microVM.
+// GuestOptions configures RunGuest inside the ephemeral Linux microVM.
 type GuestOptions struct {
 	// Device is the block device path inside the microVM (defaults to "/dev/vda").
 	Device string
@@ -60,6 +64,18 @@ type GuestOptions struct {
 	Stdout io.Writer
 	// Stderr receives errors and warnings.
 	Stderr io.Writer
+}
+
+// ResolveBackend returns the execution backend selected by name ("", "native", or "vm")
+// for the current operating system.
+func ResolveBackend(name string) (Backend, error) {
+	normalized := strings.ToLower(strings.TrimSpace(name))
+	switch normalized {
+	case "", "native", "vm":
+		return resolvePlatformBackend(normalized)
+	default:
+		return nil, fmt.Errorf("unsupported backend %q (supported: native, vm)", name)
+	}
 }
 
 // Build downloads, extracts, customizes, and packages a flashable disk image.
@@ -87,6 +103,10 @@ func Build(ctx context.Context, cfg *Config, opts BuildOptions) (*BuildResult, e
 	backend := opts.Backend
 	if backend == nil {
 		backend = defaultBackend()
+	}
+
+	if err := backend.Preflight(ctx, cfg, opts); err != nil {
+		return nil, err
 	}
 
 	sourcePath, err := FetchSource(ctx, cfg.Source, cfg.BaseDir, DownloadOptions{

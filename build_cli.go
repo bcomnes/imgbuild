@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	imgbuild "github.com/bcomnes/imgbuild/pkg"
@@ -20,6 +21,7 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 	var vars varMapFlag
 	var cacheDir string
 	var noQemu bool
+	var backendName string
 	var vmKernel string
 	var vmInitramfs string
 
@@ -27,8 +29,9 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&vars, "var", "Variable override in key=value format (repeatable)")
 	fs.StringVar(&cacheDir, "cache-dir", "", "Override cache directory (default: $IMGBUILD_CACHE_DIR or OS user cache dir)")
 	fs.BoolVar(&noQemu, "no-qemu", false, "Disable cross-architecture QEMU/binfmt setup")
-	fs.StringVar(&vmKernel, "vm-kernel", "", "Override embedded macOS microVM kernel path")
-	fs.StringVar(&vmInitramfs, "vm-initramfs", "", "Override embedded macOS microVM initramfs path")
+	fs.StringVar(&backendName, "backend", "", "Execution backend: native (Linux default) or vm (macOS default, rootless KVM on Linux)")
+	fs.StringVar(&vmKernel, "vm-kernel", "", "Override embedded microVM kernel path")
+	fs.StringVar(&vmInitramfs, "vm-initramfs", "", "Override embedded microVM initramfs path")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: imgbuild build [flags] <config.json>")
 		fs.PrintDefaults()
@@ -44,6 +47,21 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, "error: expected exactly one config file argument"))
 		fs.Usage()
 		return 2
+	}
+
+	trimmedBackend := strings.ToLower(strings.TrimSpace(backendName))
+	switch trimmedBackend {
+	case "", "native", "vm":
+	default:
+		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("error: unsupported -backend %q (supported: native, vm)", backendName)))
+		fs.Usage()
+		return 2
+	}
+
+	backend, err := imgbuild.ResolveBackend(trimmedBackend)
+	if err != nil {
+		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("backend error: %v", err)))
+		return 1
 	}
 
 	cfg, err := imgbuild.LoadConfig(fs.Arg(0), imgbuild.LoadOptions{
@@ -67,6 +85,7 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 		NoQemu:      noQemu,
 		VMKernel:    vmKernel,
 		VMInitramfs: vmInitramfs,
+		Backend:     backend,
 		Stdout:      stdout,
 		Stderr:      stderr,
 	})
