@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/bcomnes/imgbuild/master/pkg/schema/imgbuild-v1.schema.json",
+  "title": "imgbuild v1 configuration",
+  "description": "An imgbuild job before variable expansion. Use imgbuild validate for checks that depend on resolved values.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["source", "image"],
+  "properties": {
+    "$schema": { "type": "string", "description": "Editor schema URL. imgbuild does not fetch it." },
+    "vars": { "$ref": "#/$defs/stringMap", "description": "Defaults for ${name} placeholders." },
+    "source": { "$ref": "#/$defs/source" },
+    "image": { "$ref": "#/$defs/image" },
+    "chroot": { "$ref": "#/$defs/chroot" },
+    "qemu": { "$ref": "#/$defs/qemu" },
+    "host_setup": {
+      "type": "array",
+      "description": "Commands to run on the Linux host or VM before entering the chroot, as argument arrays.",
+      "items": { "$ref": "#/$defs/strings", "minItems": 1 }
+    },
+    "provision": { "type": "array", "items": { "$ref": "#/$defs/provision" } },
+    "output": { "$ref": "#/$defs/output" }
+  },
+  "$defs": {
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "stringMap": { "type": "object", "additionalProperties": { "type": "string" } },
+    "nonempty": { "type": "string", "minLength": 1 },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["urls"],
+      "properties": {
+        "urls": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/nonempty" }, "description": "HTTP(S) URLs or local paths, tried in order." },
+        "checksum": { "type": "string", "description": "Inline checksum, optionally prefixed with its algorithm." },
+        "checksum_url": { "type": "string", "description": "Remote or local checksum file." },
+        "checksum_type": { "type": "string", "description": "Checksum algorithm, or none to skip verification.", "examples": ["sha256", "sha512", "md5", "none"] },
+        "user_agent": { "type": "string" },
+        "unarchive_cmd": { "$ref": "#/$defs/strings", "description": "Override archive extraction. Arguments can use $ARCHIVE_PATH and $TMP_DIR." }
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "partitions"],
+      "properties": {
+        "method": { "type": "string", "description": "Customize an existing image or create one from a root filesystem archive.", "default": "existing", "examples": ["existing", "new"] },
+        "path": { "$ref": "#/$defs/nonempty", "description": "Destination path of the raw disk image." },
+        "size": { "type": "string", "description": "Image size, required for new images or when expanding a partition.", "examples": ["4G", "${size}"] },
+        "partition_table": { "type": "string", "description": "Partition table for a new image; defaults to dos.", "examples": ["dos", "gpt"] },
+        "mount_path": { "type": "string", "description": "Override the temporary root mount directory." },
+        "partitions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/partition" }, "description": "Partitions to create or mount. One must mount at / after variable expansion." }
+      },
+      "if": { "required": ["method"], "properties": { "method": { "const": "new" } } },
+      "then": {
+        "required": ["size"],
+        "properties": {
+          "size": { "$ref": "#/$defs/nonempty" },
+          "partitions": { "items": { "required": ["type", "filesystem"], "properties": { "expand": { "const": false } } } }
+        }
+      }
+    },
+    "partition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 1, "description": "One-based partition number." },
+        "name": { "type": "string" },
+        "type": { "type": "string", "description": "Partition type for a new image, such as 83 (DOS) or 8300 (GPT)." },
+        "start_sector": { "type": "integer" },
+        "size": { "type": "string", "description": "Partition size for a new image, or 0 for remaining space." },
+        "filesystem": { "type": "string", "examples": ["ext4", "vfat"] },
+        "filesystem_options": { "$ref": "#/$defs/strings" },
+        "mountpoint": { "type": "string", "description": "Absolute mount path inside the target filesystem." },
+        "expand": { "type": "boolean", "description": "Expand this partition when resizing an existing image." },
+        "mount_options": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "chroot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mounts": { "type": "array", "items": { "$ref": "#/$defs/mount" }, "description": "Override the default virtual filesystem mounts." },
+        "additional_mounts": { "type": "array", "items": { "$ref": "#/$defs/mount" } },
+        "env": { "$ref": "#/$defs/strings", "description": "Extra KEY=VALUE entries for the chroot environment." },
+        "resolv_conf": { "type": "boolean", "description": "Temporarily make host or VM DNS available inside the chroot." }
+      }
+    },
+    "mount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "examples": ["proc", "sysfs", "devpts", "binfmt_misc", "bind", "rbind"] },
+        "source": { "type": "string" },
+        "destination": { "type": "string" }
+      }
+    },
+    "qemu": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "binary": { "type": "string", "description": "Override the host static QEMU binary." },
+        "destination": { "type": "string", "description": "Override the binary path inside the chroot." },
+        "disabled": { "type": "boolean" }
+      }
+    },
+    "provision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {
+          "description": "Copy a file or run a shell provisioner in the chroot.",
+          "anyOf": [{ "enum": ["file", "shell"] }, { "type": "string", "pattern": "\\$\\{[^}]+\\}" }]
+        },
+        "source": { "type": "string", "description": "Local file or directory for a file step." },
+        "destination": { "type": "string", "description": "Destination inside the target image." },
+        "mode": { "type": "string", "description": "Octal permissions for copied files, such as 0755." },
+        "script": { "type": "string", "description": "Path to a local script for a shell step." },
+        "inline": { "$ref": "#/$defs/strings", "description": "Inline commands for a shell step, instead of a script." },
+        "env": { "$ref": "#/$defs/stringMap" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "file" } } },
+          "then": {
+            "required": ["source", "destination"],
+            "properties": { "source": { "$ref": "#/$defs/nonempty" }, "destination": { "$ref": "#/$defs/nonempty" } }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "shell" } } },
+          "then": {
+            "$comment": "The CLI checks exclusivity after expansion, since a script placeholder can resolve to an empty string.",
+            "anyOf": [
+              { "required": ["script"], "properties": { "script": { "$ref": "#/$defs/nonempty" } } },
+              { "required": ["inline"], "properties": { "inline": { "minItems": 1 } } }
+            ]
+          }
+        }
+      ]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "compress": { "type": "string", "description": "Optional output compression.", "examples": ["gz", "xz", "zst", "tar.gz"] },
+        "checksum": { "type": "string", "description": "Optional output checksum algorithm.", "examples": ["sha256", "md5"] },
+        "keep_raw": { "type": "boolean", "default": false, "description": "Keep the raw image alongside the compressed output." }
+      }
+    }
+  }
+}

@@ -35,7 +35,8 @@ func TestExamplesValid(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := imgbuild.LoadConfig(tc.config, imgbuild.LoadOptions{
-				VarFiles: tc.varFiles,
+				VarFiles:    tc.varFiles,
+				CheckSchema: true,
 			}); err != nil {
 				t.Fatalf("LoadConfig(%s) failed: %v", tc.config, err)
 			}

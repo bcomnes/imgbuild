@@ -113,6 +113,28 @@ For a full real-world image repository with host profiles, first-boot helpers, a
 }
 ```
 
+### Editor completion and JSON Schema
+
+Add a top-level `$schema` property to `imgbuild.json` to enable completion and diagnostics in editors that support JSON Schema:
+
+```json
+"$schema": "https://raw.githubusercontent.com/bcomnes/imgbuild/master/pkg/schema/imgbuild-v1.schema.json"
+```
+
+This URL tracks the [v1 schema](pkg/schema/imgbuild-v1.schema.json) on the default branch.
+For a pinned tool version, replace `master` with a release tag that includes the schema.
+The CLI accepts `$schema` as editor metadata and never fetches it.
+
+Use the bundled v1 schema to check the source JSON from the command line, including in CI:
+
+```sh
+imgbuild validate -schema imgbuild.json
+```
+
+This adds a structural check before the usual variable expansion and semantic validation, without downloading a schema or building an image.
+Use `-var` and `-var-file` as usual for the resolved-config checks.
+From Go, use `LoadOptions{CheckSchema: true}` when calling `LoadConfig` to opt into the same check.
+
 ## Library Usage
 
 The CLI is a thin frontend over the public Go library in `github.com/bcomnes/imgbuild/pkg`.

@@ -45,11 +45,12 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 
 	var varFiles stringSliceFlag
 	var vars varMapFlag
-	var printJSON bool
+	var printJSON, checkSchema bool
 
 	fs.Var(&varFiles, "var-file", "JSON file of variable overrides (repeatable)")
 	fs.Var(&vars, "var", "Variable override in key=value format (repeatable)")
 	fs.BoolVar(&printJSON, "json", false, "Print resolved configuration as JSON")
+	fs.BoolVar(&checkSchema, "schema", false, "Also check the input JSON against the bundled v1 schema")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: imgbuild validate [flags] <config.json>")
 		fs.PrintDefaults()
@@ -68,8 +69,9 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 	}
 
 	cfg, err := imgbuild.LoadConfig(fs.Arg(0), imgbuild.LoadOptions{
-		VarFiles: varFiles,
-		Vars:     vars,
+		VarFiles:    varFiles,
+		Vars:        vars,
+		CheckSchema: checkSchema,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("validation failed: %v", err)))

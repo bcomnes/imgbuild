@@ -161,6 +161,8 @@ type LoadOptions struct {
 	VarFiles []string
 	// Vars defines highest-precedence variable overrides (e.g. from -var CLI flags).
 	Vars map[string]string
+	// CheckSchema validates the source JSON against the embedded v1 schema before expansion.
+	CheckSchema bool
 }
 
 // DefaultChrootMounts returns the default Linux virtual filesystem mounts used for chroot.
@@ -174,20 +176,30 @@ func DefaultChrootMounts() []ChrootMount {
 	}
 }
 
-// LoadConfig reads a JSON config file, applies var-file and var overrides,
-// expands ${var} placeholders, normalizes defaults, and validates the result.
+// LoadConfig reads a JSON config file, optionally checks its schema, applies
+// variable overrides, expands ${var} placeholders, normalizes defaults, and validates the result.
 func LoadConfig(path string, opts LoadOptions) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read config %q: %w", path, err)
 	}
 
-	var cfg Config
+	if opts.CheckSchema {
+		if err := checkConfigSchema(data); err != nil {
+			return nil, fmt.Errorf("check config %q against v1 schema: %w", path, err)
+		}
+	}
+
+	var document struct {
+		Config
+		Schema string `json:"$schema"`
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cfg); err != nil {
+	if err := dec.Decode(&document); err != nil {
 		return nil, fmt.Errorf("parse config %q: %w", path, err)
 	}
+	cfg := document.Config
 
 	absPath, err := filepath.Abs(path)
 	if err != nil {
