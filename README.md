@@ -118,11 +118,13 @@ For a full real-world image repository with host profiles, first-boot helpers, a
 Add a top-level `$schema` property to `imgbuild.json` to enable completion and diagnostics in editors that support JSON Schema:
 
 ```json
-"$schema": "https://raw.githubusercontent.com/bcomnes/imgbuild/master/pkg/schema/imgbuild-v1.schema.json"
+"$schema": "https://raw.githubusercontent.com/bcomnes/imgbuild/v0/pkg/schema/imgbuild-v1.schema.json"
 ```
 
-This URL tracks the [v1 schema](pkg/schema/imgbuild-v1.schema.json) on the default branch.
-For a pinned tool version, replace `master` with a release tag that includes the schema.
+The release workflow uses `goversion publish -major-branch` to advance `v0` whenever it publishes a `0.x` release, including prereleases.
+The URL will resolve after the first release that includes the schema.
+The `v0` ref tracks the tool's major version, while `imgbuild-v1.schema.json` identifies the [configuration schema version](pkg/schema/imgbuild-v1.schema.json).
+For an exact version, replace `v0` in the URL with a release tag that includes the schema.
 The CLI accepts `$schema` as editor metadata and never fetches it.
 
 Use the bundled v1 schema to check the source JSON from the command line, including in CI:
