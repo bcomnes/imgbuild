@@ -10,23 +10,29 @@ import (
 	imgbuild "github.com/bcomnes/imgbuild/pkg"
 )
 
+// stringSliceFlag implements flag.Value for repeatable string flags (such as -var-file).
 type stringSliceFlag []string
 
+// String returns the comma-joined list of flag values.
 func (s *stringSliceFlag) String() string {
 	return strings.Join(*s, ",")
 }
 
+// Set appends v to the flag slice.
 func (s *stringSliceFlag) Set(v string) error {
 	*s = append(*s, v)
 	return nil
 }
 
+// varMapFlag implements flag.Value for repeatable key=value flags (such as -var).
 type varMapFlag map[string]string
 
+// String returns an empty placeholder string for flag usage output.
 func (m *varMapFlag) String() string {
 	return ""
 }
 
+// Set parses a single key=value assignment and stores it in the map.
 func (m *varMapFlag) Set(v string) error {
 	idx := strings.IndexByte(v, '=')
 	if idx <= 0 {

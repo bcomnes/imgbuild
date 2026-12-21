@@ -26,13 +26,18 @@ type CmdSpec struct {
 	Stderr io.Writer
 }
 
-// CommandRunner executes external OS commands.
-// Abstracting command execution allows unit tests to verify the full pipeline
-// without root privileges or Linux-only tools.
+// CommandRunner executes external OS commands on behalf of the build pipeline.
+//
+// It is consumed by BuildOptions, GuestOptions, LinuxPipelineOptions, and disk/chroot helpers,
+// defaulting to OSCommandRunner when nil. Abstracting command execution allows unit tests and
+// callers to intercept or mock external Linux tools without root privileges.
 type CommandRunner interface {
-	// Run executes spec and returns combined output when Stdout and Stderr are nil.
+	// Run executes spec respecting ctx cancellation and returns an error if the command fails.
+	// When both spec.Stdout and spec.Stderr are nil, Run captures and returns combined output;
+	// when either writer is set, that stream is forwarded directly instead of being buffered.
 	Run(ctx context.Context, spec CmdSpec) ([]byte, error)
-	// LookPath resolves an executable name in PATH.
+	// LookPath searches PATH for an executable named file and returns its resolved path,
+	// or an error if the executable cannot be found.
 	LookPath(file string) (string, error)
 }
 

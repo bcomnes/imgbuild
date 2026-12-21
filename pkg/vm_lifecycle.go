@@ -84,6 +84,7 @@ type vmSession struct {
 	cleanups   []func()
 }
 
+// Cleanup runs all registered session cleanup handlers in LIFO order.
 func (s *vmSession) Cleanup() {
 	for _, fn := range slices.Backward(s.cleanups) {
 		fn()

@@ -10,13 +10,19 @@ import (
 	"time"
 )
 
-// BlockDevice represents an attached disk whose partitions can be mounted or resized.
+// BlockDevice represents an attached Linux disk whose partitions can be formatted, mounted, or resized.
+//
+// It is consumed by partition and filesystem helpers such as FormatPartitions, MountPartitions,
+// RunLinuxPipeline, and RunGuest. Built-in implementations are LoopbackDevice (host loop/kpartx
+// attachment) and DirectBlockDevice (existing kernel block device such as /dev/vda inside a microVM).
 type BlockDevice interface {
-	// DevicePath returns the whole-disk block device path (e.g. /dev/loop0 or /dev/vda).
+	// DevicePath returns the whole-disk block device path (e.g. /dev/loop0 or /dev/vda)
+	// passed to partitioning tools such as parted, sgdisk, and sfdisk.
 	DevicePath() string
-	// PartitionPath returns the device node for the 1-based partition index.
+	// PartitionPath returns the device node path for the 1-based partition index.
 	PartitionPath(index int) string
-	// Detach releases any loop/mapper attachments created for this device.
+	// Detach releases any loop or device-mapper attachments created for this device
+	// and must be safe to invoke during cleanup. Direct devices treat Detach as a no-op.
 	Detach(ctx context.Context) error
 }
 
@@ -35,6 +41,7 @@ func PartitionDevicePath(dev string, index int) string {
 
 // DirectBlockDevice wraps an existing kernel block device (such as /dev/vda inside a microVM).
 type DirectBlockDevice struct {
+	// Path is the whole-disk block device node path (for example, "/dev/vda").
 	Path string
 }
 

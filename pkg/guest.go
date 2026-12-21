@@ -15,8 +15,8 @@ const (
 	guestSourceRoot = "/mnt/source"
 )
 
-// GuestJob is the serialized payload exchanged between the macOS host and the
-// ephemeral Linux microVM guest over VirtioFS.
+// GuestJob is the serialized payload exchanged between the host (over VirtioFS on macOS
+// or virtio-9p on Linux) and the ephemeral Linux microVM guest.
 type GuestJob struct {
 	// Config is the resolved build configuration with paths rewritten to guest mount locations.
 	Config *Config `json:"config"`

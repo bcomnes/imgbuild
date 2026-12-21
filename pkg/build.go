@@ -46,11 +46,18 @@ type BuildResult struct {
 }
 
 // Backend executes the Linux disk-customization stage (resize, mount, chroot, provision, unmount).
+//
+// Built-in implementations include LinuxBackend (native root chroot on Linux),
+// LinuxVMBackend (rootless KVM microVM on Linux), and DarwinBackend
+// (Virtualization.framework microVM on macOS). Callers can obtain the default
+// or a named implementation via ResolveBackend or supply a custom Backend in BuildOptions.
 type Backend interface {
 	// Preflight validates host prerequisites, backend flags, and platform support
-	// before Build downloads or modifies any disk image.
+	// before Build downloads, extracts, or modifies any disk image.
 	Preflight(ctx context.Context, cfg *Config, opts BuildOptions) error
-	// Customize modifies imagePath in-place according to cfg.
+	// Customize modifies the raw disk image at imagePath in place according to cfg.
+	// Implementations must honor ctx cancellation and ensure all guest/chroot mounts
+	// and disk attachments are flushed and released before returning.
 	Customize(ctx context.Context, cfg *Config, imagePath string, opts BuildOptions) error
 }
 
@@ -66,8 +73,9 @@ type GuestOptions struct {
 	Stderr io.Writer
 }
 
-// ResolveBackend returns the execution backend selected by name ("", "native", or "vm")
-// for the current operating system.
+// ResolveBackend returns the execution Backend selected by name ("", "native", or "vm")
+// for the current operating system. An empty name selects the platform default
+// (LinuxBackend on Linux, DarwinBackend on macOS).
 func ResolveBackend(name string) (Backend, error) {
 	normalized := strings.ToLower(strings.TrimSpace(name))
 	switch normalized {

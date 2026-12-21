@@ -21,15 +21,21 @@ import (
 // AlpineKeysProvenance records the source Alpine release, package version, update timestamp,
 // and SHA-256 digests of the static .rsa.pub files stored in pkg/assetbuilder/keys/.
 type AlpineKeysProvenance struct {
-	AlpineVersion string                   `json:"alpine_version"`
-	Package       string                   `json:"package"`
-	UpdatedAt     string                   `json:"updated_at"`
-	Keys          []AlpineKeyProvenanceRef `json:"keys"`
+	// AlpineVersion is the Alpine release branch the keys were synced from (e.g. "v3.25").
+	AlpineVersion string `json:"alpine_version"`
+	// Package is the alpine-keys .apk filename used as the source (e.g. "alpine-keys-2.6-r0.apk").
+	Package string `json:"package"`
+	// UpdatedAt is the UTC RFC 3339 timestamp when provenance.json was last updated.
+	UpdatedAt string `json:"updated_at"`
+	// Keys lists the synced .rsa.pub files and their SHA-256 digests in sorted filename order.
+	Keys []AlpineKeyProvenanceRef `json:"keys"`
 }
 
 // AlpineKeyProvenanceRef describes a single embedded Alpine public key file.
 type AlpineKeyProvenanceRef struct {
-	Name   string `json:"name"`
+	// Name is the key filename under pkg/assetbuilder/keys/ (e.g. "alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub").
+	Name string `json:"name"`
+	// SHA256 is the lowercase hex SHA-256 digest of the normalized PEM file bytes.
 	SHA256 string `json:"sha256"`
 }
 

@@ -22,6 +22,9 @@ import (
 // vmProcessSupervisor runs the Linux QEMU hypervisor process with clean cancellation
 // and guaranteed exit before staging cleanup.
 type vmProcessSupervisor interface {
+	// Run launches exe with args, streaming guest console output to stdout.
+	// On ctx cancellation, implementations must signal the child process group and wait
+	// until it has fully exited before returning so staging directories can be removed safely.
 	Run(ctx context.Context, exe string, args []string, stdout io.Writer) error
 }
 
@@ -128,6 +131,8 @@ type linuxProcessSupervisor struct {
 	gracePeriod time.Duration
 }
 
+// Run executes exe in its own process group with PR_SET_PDEATHSIG=SIGKILL,
+// escalating from SIGTERM to SIGKILL after gracePeriod when ctx is cancelled.
 func (s linuxProcessSupervisor) Run(ctx context.Context, exe string, args []string, stdout io.Writer) error {
 	if ctx.Err() != nil {
 		return ctx.Err()

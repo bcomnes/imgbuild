@@ -239,7 +239,9 @@ func RegisterBinfmt(binfmtDir, targetArch, interpreterPath string) error {
 	return nil
 }
 
-// EmulationProvider optionally supplies an embedded static QEMU binary for targetArch.
+// EmulationProvider resolves or materializes a static QEMU user-mode binary for targetArch
+// (such as "arm64", "arm", or "amd64") inside cacheDir, returning its host filesystem path.
+// It is consumed by SetupEmulation and LinuxBackend when no host qemu-*-static binary is installed.
 type EmulationProvider func(targetArch, cacheDir string) (string, error)
 
 // SetupEmulation inspects rootDir's architecture and ensures cross-arch execution works

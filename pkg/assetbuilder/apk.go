@@ -31,12 +31,19 @@ const DefaultAPKIndexTTL = 24 * time.Hour
 
 // APKPackage holds metadata parsed from an Alpine APKINDEX entry.
 type APKPackage struct {
-	Name     string
-	Version  string
-	Arch     string
-	Repo     string // "main" or "community"
-	Checksum string // Alpine C: control stream checksum (e.g. "Q1...")
-	Depends  []string
+	// Name is the Alpine package name (P: field, e.g. "parted").
+	Name string
+	// Version is the Alpine package version and release (V: field, e.g. "3.6-r3").
+	Version string
+	// Arch is the Alpine architecture (A: field, e.g. "x86_64", "aarch64", or "noarch").
+	Arch string
+	// Repo is the Alpine repository name ("main" or "community").
+	Repo string
+	// Checksum is the Alpine C: control stream checksum (e.g. "Q1..." or "Q2...").
+	Checksum string
+	// Depends lists raw Alpine dependency tokens from the D: field (may include version constraints or conflicts).
+	Depends []string
+	// Provides lists raw capability/shared-library tokens from the p: field.
 	Provides []string
 }
 
@@ -47,7 +54,9 @@ func (p APKPackage) Filename() string {
 
 // APKIndex indexes Alpine packages by name and provided capabilities (including shared libraries).
 type APKIndex struct {
-	ByName    map[string]APKPackage
+	// ByName maps package names to their parsed APKPackage entries.
+	ByName map[string]APKPackage
+	// ByProvide maps provided capability/soname tokens (with version constraints stripped) to the providing package.
 	ByProvide map[string]APKPackage
 	// Digest is the lowercase hex SHA-256 across all verified APKINDEX.tar.gz streams loaded into this index.
 	Digest string
@@ -438,7 +447,9 @@ func DownloadAPK(ctx context.Context, client *http.Client, mirror, version, alpi
 	return data, nil
 }
 
-// APKFileHandler is invoked for each non-metadata entry inside an .apk archive.
+// APKFileHandler is invoked by ExtractAPK for each non-metadata filesystem entry inside
+// an .apk data stream. For tar.TypeReg entries, data contains the file contents; for directories,
+// symlinks, and hard links, data is nil. Returning a non-nil error aborts extraction.
 type APKFileHandler func(hdr *tar.Header, data []byte) error
 
 // ExtractAPK extracts filesystem entries strictly from the data stream (the stream
