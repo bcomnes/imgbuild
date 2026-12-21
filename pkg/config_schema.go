@@ -9,6 +9,9 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
+// ConfigSchemaV1URL is the editor URL for the v1 configuration schema.
+const ConfigSchemaV1URL = "https://raw.githubusercontent.com/bcomnes/imgbuild/v0/pkg/schema/imgbuild-v1.schema.json"
+
 //go:embed schema/imgbuild-v1.schema.json
 var configSchemaV1 []byte
 

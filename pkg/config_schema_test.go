@@ -22,6 +22,10 @@ func TestConfigSchemaV1ConformsToDraft202012(t *testing.T) {
 		t.Fatalf("$schema = %v, want %q", got, draft)
 	}
 
+	if got := doc["$id"]; got != ConfigSchemaV1URL {
+		t.Fatalf("$id = %v, want %q", got, ConfigSchemaV1URL)
+	}
+
 	meta, err := jsonschema.NewCompiler().Compile(draft)
 	if err != nil {
 		t.Fatalf("compile bundled Draft 2020-12 meta-schema: %v", err)

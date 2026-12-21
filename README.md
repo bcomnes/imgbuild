@@ -56,6 +56,9 @@ make build-embedded
 ## CLI Usage
 
 ```console
+# Write a starter config, then fill in the placeholders
+imgbuild init
+
 # Validate a config and variable overrides without modifying disk
 imgbuild validate -var-file hosts/pi5.json imgbuild.json
 
@@ -68,6 +71,9 @@ sudo imgbuild build -var-file hosts/pi5.json imgbuild.json
 # Print version
 imgbuild version
 ```
+
+`imgbuild init` writes `imgbuild.json` in the current directory, or another file if you pass a path, and refuses to overwrite an existing file.
+Fill in the source URL, checksum URL, and output image path under `vars`, then adjust the partition index to match the source image.
 
 See [examples/](./examples) for minimal configurations for [Arch Linux](https://archlinux.org/) (`x86_64`), [Arch Linux ARM](https://archlinuxarm.org/) for [Raspberry Pi 5 / CM5](https://www.raspberrypi.com/) (`arm64`), and [Alpine Linux](https://www.alpinelinux.org/) ARM (`arm64`).
 For a full real-world image repository with host profiles, first-boot helpers, and GitHub Actions artifact builds, see [bcomnes/brets-os-images](https://github.com/bcomnes/brets-os-images).
