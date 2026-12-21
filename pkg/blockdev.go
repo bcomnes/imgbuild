@@ -188,7 +188,7 @@ func (d *LoopbackDevice) Detach(ctx context.Context) error {
 		if _, err := d.runner.Run(ctx, CmdSpec{
 			Name: "kpartx",
 			Args: []string{"-d", d.loopDev},
-		}); err != nil && firstErr == nil {
+		}); err != nil {
 			firstErr = fmt.Errorf("kpartx detach %s: %w", d.loopDev, err)
 		}
 		d.usedKpart = false
