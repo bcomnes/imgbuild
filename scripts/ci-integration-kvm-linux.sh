@@ -15,9 +15,11 @@ if [ ! -e /dev/kvm ]; then
 	exit 1
 fi
 
-# Grant the non-root CI runner user read/write access to /dev/kvm (never run imgbuild as root).
-if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-	sudo setfacl -m "u:${USER}:rw" /dev/kvm
+# Add the non-root CI runner user to the kvm group and re-exec under sg kvm so /dev/kvm
+# permissions persist across udev events after each VM closes /dev/kvm.
+if [ "${IMGBUILD_IN_KVM_GROUP:-}" != "1" ] && { [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; }; then
+	sudo usermod -aG kvm "$USER"
+	exec env IMGBUILD_IN_KVM_GROUP=1 sg kvm -c "$0"
 fi
 
 # 1. Self-contained offline build via go generate + -tags embedassets.

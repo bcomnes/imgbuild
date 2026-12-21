@@ -153,6 +153,7 @@ func (s linuxProcessSupervisor) Run(ctx context.Context, exe string, args []stri
 	cmd.Stderr = &stderrBuf
 	cmd.Env = filterOutEnv(os.Environ(), "LD_LIBRARY_PATH", "LD_PRELOAD")
 	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Setpgid:   true,
 		Pdeathsig: syscall.SIGKILL,
 	}
 
@@ -183,13 +184,14 @@ func (s linuxProcessSupervisor) Run(ctx context.Context, exe string, args []stri
 		}
 		return nil
 	case <-ctx.Done():
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		pgid := -cmd.Process.Pid
+		_ = syscall.Kill(pgid, syscall.SIGTERM)
 		timer := time.NewTimer(grace)
 		defer timer.Stop()
 		select {
 		case <-doneCh:
 		case <-timer.C:
-			_ = cmd.Process.Kill()
+			_ = syscall.Kill(pgid, syscall.SIGKILL)
 			<-doneCh
 		}
 		return ctx.Err()
