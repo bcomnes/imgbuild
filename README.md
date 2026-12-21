@@ -56,6 +56,9 @@ make build-embedded
 ## CLI Usage
 
 ```console
+# Write a starter config, then fill in the placeholders
+imgbuild init
+
 # Validate a config and variable overrides without modifying disk
 imgbuild validate -var-file hosts/pi5.json imgbuild.json
 
@@ -68,6 +71,9 @@ sudo imgbuild build -var-file hosts/pi5.json imgbuild.json
 # Print version
 imgbuild version
 ```
+
+`imgbuild init` writes `imgbuild.json` in the current directory, or another file if you pass a path, and refuses to overwrite an existing file.
+Fill in the source URL, checksum URL, and output image path under `vars`, then adjust the partition index to match the source image.
 
 See [examples/](./examples) for minimal configurations for [Arch Linux](https://archlinux.org/) (`x86_64`), [Arch Linux ARM](https://archlinuxarm.org/) for [Raspberry Pi 5 / CM5](https://www.raspberrypi.com/) (`arm64`), and [Alpine Linux](https://www.alpinelinux.org/) ARM (`arm64`).
 For a full real-world image repository with host profiles, first-boot helpers, and GitHub Actions artifact builds, see [bcomnes/brets-os-images](https://github.com/bcomnes/brets-os-images).
@@ -112,6 +118,28 @@ For a full real-world image repository with host profiles, first-boot helpers, a
   }
 }
 ```
+
+### Editor completion and JSON Schema
+
+Add a top-level `$schema` property to `imgbuild.json` to enable completion and diagnostics in editors that support JSON Schema:
+
+```json
+"$schema": "https://raw.githubusercontent.com/bcomnes/imgbuild/v0/pkg/schema/imgbuild-v1.schema.json"
+```
+
+This URL serves the [v1 configuration schema](pkg/schema/imgbuild-v1.schema.json) for the `0.x` release line.
+To use the schema for a specific `imgbuild` release, replace `v0` in the URL with that release's tag.
+The CLI accepts `$schema` as editor metadata and never fetches it.
+
+Use the bundled v1 schema to check the source JSON from the command line, including in CI:
+
+```sh
+imgbuild validate -schema imgbuild.json
+```
+
+This adds a structural check before the usual variable expansion and semantic validation, without downloading a schema or building an image.
+Use `-var` and `-var-file` as usual for the resolved-config checks.
+From Go, use `LoadOptions{CheckSchema: true}` when calling `LoadConfig` to opt into the same check.
 
 ## Library Usage
 

@@ -19,6 +19,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch args[0] {
+	case "init":
+		return runInitCommand(args[1:], stdout, stderr)
 	case "build":
 		return runBuildCommand(args[1:], stdout, stderr)
 	case "validate":
@@ -38,9 +40,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: imgbuild <command> [flags] <config.json>")
+	fmt.Fprintln(w, "Usage: imgbuild <command> [options]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Commands:")
+	fmt.Fprintln(w, "  init       Write a starter configuration file")
 	fmt.Fprintln(w, "  build      Download, customize, and package a flashable disk image")
 	fmt.Fprintln(w, "  validate   Validate a configuration and print the resolved plan")
 	fmt.Fprintln(w, "  version    Print the imgbuild version")

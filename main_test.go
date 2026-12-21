@@ -23,6 +23,7 @@ func TestRunValidate(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "imgbuild.json")
 	cfg := `{
+		"$schema": "https://example.invalid/schema.json",
 		"vars": {"name": "custom.img"},
 		"source": {"urls": ["https://example.com/os.img.xz"], "checksum_type": "none"},
 		"image": {"path": "${name}", "partitions": [{"index": 1, "mountpoint": "/"}]}
@@ -31,13 +32,33 @@ func TestRunValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var out, errOut bytes.Buffer
-	code := run([]string{"validate", "-var", "name=override.img", cfgPath}, &out, &errOut)
-	if code != 0 {
-		t.Fatalf("exit code = %d, stderr = %s", code, errOut.String())
-	}
-	if !strings.Contains(out.String(), "override.img") {
-		t.Fatalf("stdout = %q, expected override.img", out.String())
+	for _, tc := range []struct {
+		name, config, wantError string
+		flags                   []string
+	}{
+		{name: "default accepts schema metadata", config: cfg},
+		{name: "bundled schema ignores editor URL", config: cfg, flags: []string{"-schema"}},
+		{name: "schema reports invalid shape", config: strings.Replace(cfg, `"index": 1`, `"index": "1"`, 1), flags: []string{"-schema"}, wantError: "against v1 schema"},
+		{name: "schema rejects unknown keys", config: strings.Replace(cfg, `"mountpoint"`, `"mount_point"`, 1), flags: []string{"-schema"}, wantError: "mount_point"},
+		{name: "still checks variable expansion", config: strings.Replace(cfg, `${name}`, `${missing}`, 1), flags: []string{"-schema"}, wantError: `undefined variable "missing"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(cfgPath, []byte(tc.config), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			args := append([]string{"validate", "-var", "name=override.img"}, tc.flags...)
+			code := run(append(args, cfgPath), &out, &errOut)
+			if tc.wantError != "" {
+				if code != 1 || !strings.Contains(errOut.String(), tc.wantError) {
+					t.Fatalf("exit code = %d, stderr = %q, want error containing %q", code, errOut.String(), tc.wantError)
+				}
+				return
+			}
+			if code != 0 || !strings.Contains(out.String(), "override.img") {
+				t.Fatalf("exit code = %d, stdout = %q, stderr = %q", code, out.String(), errOut.String())
+			}
+		})
 	}
 }
 
