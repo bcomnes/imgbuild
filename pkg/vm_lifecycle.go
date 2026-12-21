@@ -293,6 +293,9 @@ func ensureAutoCachedVMBundle(
 
 	if _, kErr := os.Stat(rawKernelPath); kErr != nil || !fileNonEmpty(rawInitramfsPath) {
 		logf(stdout, "No embedded microVM assets found; building and caching Alpine %s VM bundle in %s\n", assetbuilder.DefaultAlpineVersion, autoDir)
+		if err := os.MkdirAll(filepath.Dir(autoDir), 0o755); err != nil {
+			return "", "", fmt.Errorf("create VM cache dir: %w", err)
+		}
 		tmpDir, err := os.MkdirTemp(filepath.Dir(autoDir), ".vm-auto-*")
 		if err != nil {
 			return "", "", fmt.Errorf("create temp VM bundle dir: %w", err)
@@ -313,9 +316,6 @@ func ensureAutoCachedVMBundle(
 			return "", "", fmt.Errorf("auto-build VM bundle: %w", err)
 		}
 
-		if err := os.MkdirAll(filepath.Dir(autoDir), 0o755); err != nil {
-			return "", "", err
-		}
 		if err := os.Rename(tmpDir, autoDir); err != nil {
 			// Concurrent builder may have won the race.
 			if !fileNonEmpty(rawKernelPath) || !fileNonEmpty(rawInitramfsPath) {
@@ -411,7 +411,7 @@ func resolveAutoGuestBinary(goArch string) (guestBin []byte, repoRoot string, er
 			if resolved, rErr := filepath.EvalSymlinks(exePath); rErr == nil {
 				exePath = resolved
 			}
-			if isStaticLinuxELF(exePath, goArch) {
+			if !strings.HasSuffix(exePath, ".test") && isStaticLinuxELF(exePath, goArch) {
 				b, readErr := os.ReadFile(exePath)
 				if readErr == nil && len(b) > 0 {
 					return b, "", nil
