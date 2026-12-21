@@ -14,3 +14,8 @@ var embeddedInitramfs []byte
 func Embedded() (kernel, initramfs []byte, ok bool) {
 	return embeddedKernel, embeddedInitramfs, len(embeddedKernel) > 0 && len(embeddedInitramfs) > 0
 }
+
+// EmbeddedQemuSystem returns nil on macOS because Virtualization.framework is used instead of QEMU.
+func EmbeddedQemuSystem() ([]byte, bool) {
+	return nil, false
+}
