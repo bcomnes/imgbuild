@@ -141,6 +141,18 @@ This adds a structural check before the usual variable expansion and semantic va
 Use `-var` and `-var-file` as usual for the resolved-config checks.
 From Go, use `LoadOptions{CheckSchema: true}` when calling `LoadConfig` to opt into the same check.
 
+## Flashing an image
+
+`imgbuild` creates disk images but does not write them to a device.
+Open the generated `.img` in one of these tools to write it to an SD card, USB drive, or other target disk:
+
+- [Raspberry Pi Imager](https://github.com/raspberrypi/rpi-imager) (macOS, Linux, Windows): Select **Use custom** to flash your own image to a Raspberry Pi boot drive.
+- [balenaEtcher](https://etcher.balena.io/) (macOS, Linux, Windows): Select **Flash from file** for a general-purpose image writer that verifies the write.
+- [GNOME Disks](https://apps.gnome.org/DiskUtility/) (Linux): Select the target drive and choose **Restore Disk Image** from the drive menu.
+
+If your flashing tool doesn't support the compressed output format, decompress it first and select the resulting `.img`.
+Double-check the destination before flashing because writing a disk image overwrites the target drive.
+
 ## Library Usage
 
 The CLI is a thin frontend over the public Go library in `github.com/bcomnes/imgbuild/pkg`.
