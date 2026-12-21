@@ -6,6 +6,10 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // DefaultAlpineMirror is the base URL for Alpine Linux package repositories.
@@ -21,12 +26,16 @@ const DefaultAlpineMirror = "https://dl-cdn.alpinelinux.org/alpine"
 // DefaultAlpineVersion is the pinned Alpine Linux release branch used to assemble microVM assets.
 const DefaultAlpineVersion = "v3.25"
 
+// DefaultAPKIndexTTL is the duration a cached APKINDEX.tar.gz is reused before conditional revalidation.
+const DefaultAPKIndexTTL = 24 * time.Hour
+
 // APKPackage holds metadata parsed from an Alpine APKINDEX entry.
 type APKPackage struct {
 	Name     string
 	Version  string
 	Arch     string
 	Repo     string // "main" or "community"
+	Checksum string // Alpine C: control stream checksum (e.g. "Q1...")
 	Depends  []string
 	Provides []string
 }
@@ -40,6 +49,30 @@ func (p APKPackage) Filename() string {
 type APKIndex struct {
 	ByName    map[string]APKPackage
 	ByProvide map[string]APKPackage
+	// Digest is the lowercase hex SHA-256 across all verified APKINDEX.tar.gz streams loaded into this index.
+	Digest string
+}
+
+// FetchAPKIndexOptions configures APKINDEX fetching, signature verification, and cache revalidation.
+type FetchAPKIndexOptions struct {
+	// HTTPClient optionally overrides http.DefaultClient.
+	HTTPClient *http.Client
+	// CacheDir optionally caches verified APKINDEX.tar.gz files across runs.
+	CacheDir string
+	// Keys optionally overrides DefaultAlpineKeys for RSA signature verification.
+	Keys map[string]*rsa.PublicKey
+	// TTL overrides DefaultAPKIndexTTL when positive.
+	TTL time.Duration
+	// Now optionally overrides time.Now for unit testing.
+	Now func() time.Time
+	// Log optionally receives cache revalidation warnings.
+	Log io.Writer
+}
+
+type apkIndexCacheMeta struct {
+	ETag         string    `json:"etag,omitempty"`
+	LastModified string    `json:"last_modified,omitempty"`
+	FetchedAt    time.Time `json:"fetched_at"`
 }
 
 // ParseAPKIndex parses raw APKINDEX text for a given repository ("main" or "community").
@@ -84,6 +117,8 @@ func ParseAPKIndex(content, repo string, idx *APKIndex) {
 		}
 		val := line[2:]
 		switch line[0] {
+		case 'C':
+			cur.Checksum = val
 		case 'P':
 			cur.Name = val
 		case 'V':
@@ -146,7 +181,7 @@ func (idx *APKIndex) ResolveDependencies(rootNames []string) ([]APKPackage, erro
 }
 
 func stripAPKConstraint(token string) string {
-	for i := 0; i < len(token); i++ {
+	for i := range len(token) {
 		switch token[i] {
 		case '=', '<', '>', '~':
 			return token[:i]
@@ -155,53 +190,236 @@ func stripAPKConstraint(token string) string {
 	return token
 }
 
-// FetchAPKIndex downloads and parses APKINDEX.tar.gz for the requested Alpine repositories.
-// When cacheDir is non-empty and a cached APKINDEX.tar.gz exists, it is reused without network access.
+// FetchAPKIndex downloads, verifies, and parses APKINDEX.tar.gz for the requested Alpine repositories.
+// Cached indexes are reused within DefaultAPKIndexTTL and conditionally revalidated thereafter,
+// falling back to a verified cached index when offline.
 func FetchAPKIndex(ctx context.Context, client *http.Client, mirror, version, alpineArch string, repos []string, cacheDir string) (*APKIndex, error) {
+	return FetchAPKIndexWithOptions(ctx, mirror, version, alpineArch, repos, FetchAPKIndexOptions{
+		HTTPClient: client,
+		CacheDir:   cacheDir,
+	})
+}
+
+// FetchAPKIndexWithOptions downloads, RSA-verifies, caches with TTL/conditional revalidation,
+// and parses APKINDEX.tar.gz for the requested Alpine repositories.
+func FetchAPKIndexWithOptions(ctx context.Context, mirror, version, alpineArch string, repos []string, opts FetchAPKIndexOptions) (*APKIndex, error) {
+	client := opts.HTTPClient
 	if client == nil {
 		client = http.DefaultClient
 	}
+	ttl := opts.TTL
+	if ttl <= 0 {
+		ttl = DefaultAPKIndexTTL
+	}
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	keys := opts.Keys
+	if len(keys) == 0 {
+		var err error
+		keys, err = DefaultAlpineKeys()
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	idx := &APKIndex{}
+	digestHasher := sha256.New()
+
 	for _, repo := range repos {
-		var data []byte
-		var cached string
-		if cacheDir != "" {
-			cached = filepath.Join(cacheDir, version, alpineArch, repo, "APKINDEX.tar.gz")
-			if b, err := os.ReadFile(cached); err == nil && len(b) > 0 {
-				data = b
-			}
+		data, err := fetchVerifiedRepoIndex(ctx, client, mirror, version, alpineArch, repo, opts.CacheDir, keys, ttl, nowFn, opts.Log)
+		if err != nil {
+			return nil, err
 		}
-		if len(data) == 0 {
-			url := fmt.Sprintf("%s/%s/%s/%s/APKINDEX.tar.gz", strings.TrimRight(mirror, "/"), version, repo, alpineArch)
-			var err error
-			data, err = httpGetBytes(ctx, client, url)
-			if err != nil {
-				return nil, fmt.Errorf("fetch %s: %w", url, err)
-			}
-			if cached != "" {
-				if err := os.MkdirAll(filepath.Dir(cached), 0o755); err == nil {
-					_ = os.WriteFile(cached, data, 0o644)
-				}
-			}
-		}
+		_, _ = digestHasher.Write([]byte(repo))
+		_, _ = digestHasher.Write([]byte{0})
+		_, _ = digestHasher.Write(data)
+		_, _ = digestHasher.Write([]byte{0})
+
 		indexText, err := extractFileFromTarGZ(data, "APKINDEX")
 		if err != nil {
 			return nil, fmt.Errorf("read APKINDEX (%s): %w", repo, err)
 		}
 		ParseAPKIndex(string(indexText), repo, idx)
 	}
+	idx.Digest = hex.EncodeToString(digestHasher.Sum(nil))
 	return idx, nil
 }
 
-// DownloadAPK downloads an .apk package, caching it under cacheDir if non-empty.
+func fetchVerifiedRepoIndex(
+	ctx context.Context,
+	client *http.Client,
+	mirror, version, alpineArch, repo, cacheDir string,
+	keys map[string]*rsa.PublicKey,
+	ttl time.Duration,
+	nowFn func() time.Time,
+	log io.Writer,
+) ([]byte, error) {
+	now := nowFn().UTC()
+	var (
+		cachedPath string
+		metaPath   string
+		cachedData []byte
+		meta       apkIndexCacheMeta
+		hasValid   bool
+	)
+
+	if cacheDir != "" {
+		cachedPath = filepath.Join(cacheDir, version, alpineArch, repo, "APKINDEX.tar.gz")
+		metaPath = cachedPath + ".meta.json"
+		if b, err := os.ReadFile(cachedPath); err == nil && len(b) > 0 {
+			if err := VerifyAPKIndexSignature(b, keys); err == nil {
+				cachedData = b
+				hasValid = true
+				meta = readAPKIndexMeta(metaPath, cachedPath)
+				if !meta.FetchedAt.IsZero() && now.Sub(meta.FetchedAt) < ttl {
+					return cachedData, nil
+				}
+			} else {
+				logf(log, "warning: cached APKINDEX (%s) failed signature check; re-fetching: %v\n", repo, err)
+				_ = os.Remove(cachedPath)
+				_ = os.Remove(metaPath)
+			}
+		}
+	}
+
+	url := fmt.Sprintf("%s/%s/%s/%s/APKINDEX.tar.gz", strings.TrimRight(mirror, "/"), version, repo, alpineArch)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	if hasValid {
+		if meta.ETag != "" {
+			req.Header.Set("If-None-Match", meta.ETag)
+		}
+		if meta.LastModified != "" {
+			req.Header.Set("If-Modified-Since", meta.LastModified)
+		}
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		if hasValid {
+			logf(log, "warning: failed to revalidate APKINDEX (%s); reusing verified cache: %v\n", repo, err)
+			return cachedData, nil
+		}
+		return nil, fmt.Errorf("fetch %s: %w", url, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotModified && hasValid {
+		meta.FetchedAt = now
+		if etag := resp.Header.Get("ETag"); etag != "" {
+			meta.ETag = etag
+		}
+		if lm := resp.Header.Get("Last-Modified"); lm != "" {
+			meta.LastModified = lm
+		}
+		writeAPKIndexMeta(metaPath, meta)
+		return cachedData, nil
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		if hasValid {
+			logf(log, "warning: HTTP %d revalidating APKINDEX (%s); reusing verified cache\n", resp.StatusCode, repo)
+			return cachedData, nil
+		}
+		return nil, fmt.Errorf("fetch %s: HTTP %d", url, resp.StatusCode)
+	}
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		if hasValid {
+			logf(log, "warning: failed reading APKINDEX (%s); reusing verified cache: %v\n", repo, err)
+			return cachedData, nil
+		}
+		return nil, fmt.Errorf("read %s: %w", url, err)
+	}
+
+	if err := VerifyAPKIndexSignature(data, keys); err != nil {
+		return nil, fmt.Errorf("verify %s: %w", url, err)
+	}
+
+	if cachedPath != "" {
+		if err := os.MkdirAll(filepath.Dir(cachedPath), 0o755); err == nil {
+			_ = writeFileAtomic(cachedPath, data, 0o644)
+			writeAPKIndexMeta(metaPath, apkIndexCacheMeta{
+				ETag:         resp.Header.Get("ETag"),
+				LastModified: resp.Header.Get("Last-Modified"),
+				FetchedAt:    now,
+			})
+		}
+	}
+	return data, nil
+}
+
+func readAPKIndexMeta(metaPath, cachedPath string) apkIndexCacheMeta {
+	if raw, err := os.ReadFile(metaPath); err == nil {
+		var m apkIndexCacheMeta
+		if json.Unmarshal(raw, &m) == nil {
+			return m
+		}
+	}
+	if info, err := os.Stat(cachedPath); err == nil {
+		return apkIndexCacheMeta{FetchedAt: info.ModTime().UTC()}
+	}
+	return apkIndexCacheMeta{}
+}
+
+func writeAPKIndexMeta(metaPath string, meta apkIndexCacheMeta) {
+	if metaPath == "" {
+		return
+	}
+	if b, err := json.Marshal(meta); err == nil {
+		_ = writeFileAtomic(metaPath, b, 0o644)
+	}
+}
+
+func writeFileAtomic(dst string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".apk-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+// DownloadAPK downloads an .apk package, verifies its checksum against pkg.Checksum
+// and .PKGINFO datahash, and caches it under cacheDir if non-empty.
 func DownloadAPK(ctx context.Context, client *http.Client, mirror, version, alpineArch string, pkg APKPackage, cacheDir string) ([]byte, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
+	var cached string
 	if cacheDir != "" {
-		cached := filepath.Join(cacheDir, version, alpineArch, pkg.Repo, pkg.Filename())
+		cached = filepath.Join(cacheDir, version, alpineArch, pkg.Repo, pkg.Filename())
 		if data, err := os.ReadFile(cached); err == nil && len(data) > 0 {
-			return data, nil
+			if err := VerifyAPKChecksum(data, pkg.Checksum); err == nil {
+				return data, nil
+			}
+			_ = os.Remove(cached)
 		}
 	}
 
@@ -210,11 +428,13 @@ func DownloadAPK(ctx context.Context, client *http.Client, mirror, version, alpi
 	if err != nil {
 		return nil, fmt.Errorf("download %s: %w", url, err)
 	}
+	if err := VerifyAPKChecksum(data, pkg.Checksum); err != nil {
+		return nil, fmt.Errorf("verify %s: %w", pkg.Filename(), err)
+	}
 
-	if cacheDir != "" {
-		cached := filepath.Join(cacheDir, version, alpineArch, pkg.Repo, pkg.Filename())
+	if cached != "" {
 		if err := os.MkdirAll(filepath.Dir(cached), 0o755); err == nil {
-			_ = os.WriteFile(cached, data, 0o644)
+			_ = writeFileAtomic(cached, data, 0o644)
 		}
 	}
 	return data, nil

@@ -14,7 +14,7 @@ import (
 
 func main() {
 	var (
-		target   = flag.String("target", "vm", "Asset target to build: vm or qemu")
+		target   = flag.String("target", "vm", "Asset target to build: vm, qemu, or qemu-system")
 		arch     = flag.String("arch", "arm64", "Target Go architecture: arm64 or amd64")
 		outDir   = flag.String("out", "", "Output directory for generated assets")
 		repoRoot = flag.String("repo", ".", "Path to imgbuild repository root")
@@ -48,8 +48,10 @@ func main() {
 		err = assetbuilder.BuildVMBundle(ctx, opts)
 	case "qemu":
 		err = assetbuilder.BuildQemuBundle(ctx, opts)
+	case "qemu-system":
+		err = assetbuilder.BuildQemuSystemBundle(ctx, opts)
 	default:
-		fmt.Fprintf(os.Stderr, "error: unsupported -target %q (expected vm or qemu)\n", *target)
+		fmt.Fprintf(os.Stderr, "error: unsupported -target %q (expected vm, qemu, or qemu-system)\n", *target)
 		os.Exit(2)
 	}
 	if err != nil {

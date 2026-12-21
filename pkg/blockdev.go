@@ -152,7 +152,7 @@ func attachLoopbackWithProbe(
 }
 
 func waitForBlockNode(ctx context.Context, node string, probeFn func(string) error, attempts int, pollDelay time.Duration) bool {
-	for i := 0; i < attempts; i++ {
+	for i := range attempts {
 		if err := probeFn(node); err == nil {
 			return true
 		}
