@@ -1,5 +1,7 @@
 //go:build linux && amd64 && embedassets
 
+//go:generate go run ../../vm/buildassets -target qemu -arch amd64 -repo ../.. -out assets/linux-amd64
+
 package qemuassets
 
 import _ "embed"

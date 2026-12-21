@@ -1,4 +1,4 @@
-//go:build !embedassets || !linux
+//go:build !embedassets || !linux || (!amd64 && !arm64)
 
 package qemuassets
 

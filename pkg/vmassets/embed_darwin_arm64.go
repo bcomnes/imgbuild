@@ -1,5 +1,7 @@
 //go:build darwin && arm64 && embedassets
 
+//go:generate go run ../../vm/buildassets -target vm -arch arm64 -repo ../.. -out assets/arm64
+
 package vmassets
 
 import _ "embed"

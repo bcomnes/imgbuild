@@ -1,4 +1,4 @@
-//go:build !embedassets || !darwin
+//go:build !embedassets || (!darwin && !linux) || (!amd64 && !arm64)
 
 package vmassets
 

@@ -10,7 +10,7 @@
 [pkg-go-dev-url]: https://pkg.go.dev/github.com/bcomnes/imgbuild/pkg
 
 Standalone Go CLI and library for downloading existing flashable Linux disk images (`x86_64`, `arm64`, and `armv7`), customizing them offline inside a Linux chroot, and saving ready-to-flash copies with optional compression and checksums.
-Works natively on **Linux** and inside a self-contained **macOS** Linux microVM powered by Apple [`Virtualization.framework`](https://developer.apple.com/documentation/virtualization) (no [Docker](https://www.docker.com/), [Lima](https://lima-vm.io/), Homebrew [QEMU](https://www.qemu.org/), or `sudo` needed on macOS).
+Works natively on **Linux** (with `sudo`), rootless on **Linux** inside a KVM microVM (`-backend=vm`), and rootless inside a self-contained **macOS** Linux microVM powered by Apple [`Virtualization.framework`](https://developer.apple.com/documentation/virtualization) (no [Docker](https://www.docker.com/), [Lima](https://lima-vm.io/), or host [QEMU](https://www.qemu.org/) installation required).
 
 ## Install
 
@@ -46,12 +46,14 @@ For macOS builds, install via Homebrew or build with `make assets && make build-
 go install github.com/bcomnes/imgbuild@latest
 ```
 
-To build a fully self-contained binary with embedded macOS microVM (`vmlinuz` + `initramfs`) and Linux static QEMU assets:
+To build a fully self-contained offline binary with embedded microVM and QEMU assets using only the Go toolchain:
 
 ```console
-make assets
-make build-embedded
+go generate -tags embedassets ./...
+go build -tags embedassets -o imgbuild .
 ```
+
+On Linux, plain `go build .` / `go install` / `go tool` also works for `-backend=vm` without running `go generate` first by verifying and caching the Alpine guest and QEMU runner bundles under your cache directory on first run.
 
 ## CLI Usage
 
@@ -68,12 +70,15 @@ imgbuild build -var-file hosts/pi5.json imgbuild.json
 # Customize an image on Linux (native losetup + mount + chroot)
 sudo imgbuild build -var-file hosts/pi5.json imgbuild.json
 
+# Customize an image on Linux without sudo (rootless KVM microVM; requires /dev/kvm read/write access)
+imgbuild build -backend=vm -var-file hosts/pi5.json imgbuild.json
+
 # Print version
 imgbuild version
 ```
 
 `imgbuild init` writes `imgbuild.json` in the current directory, or another file if you pass a path, and refuses to overwrite an existing file.
-Fill in the source URL, checksum URL, and output image path under `vars`, then adjust the partition index to match the source image.
+Fill in the source URL, checksum URL, and output image path under `vars`, and then adjust the partition index to match the source image.
 
 See [examples/](./examples) for minimal configurations for [Arch Linux](https://archlinux.org/) (`x86_64`), [Arch Linux ARM](https://archlinuxarm.org/) for [Raspberry Pi 5 / CM5](https://www.raspberrypi.com/) (`arm64`), and [Alpine Linux](https://www.alpinelinux.org/) ARM (`arm64`).
 For a full real-world image repository with host profiles, first-boot helpers, and GitHub Actions artifact builds, see [bcomnes/brets-os-images](https://github.com/bcomnes/brets-os-images).
@@ -216,7 +221,13 @@ flowchart TD
 
 ### Linux
 
-On Linux, `imgbuild` customizes the disk image directly on the host using standard kernel features (`sudo` or `CAP_SYS_ADMIN` is required for loop devices, mounts, and `chroot`).
+On Linux, `imgbuild` supports two backends:
+
+- **`-backend=native` (default):** Customizes the disk image directly on the host using standard kernel features (`sudo` or `CAP_SYS_ADMIN` is required for loop devices, mounts, and `chroot`).
+  Useful in CI environments that do not expose `/dev/kvm`.
+- **`-backend=vm` (rootless KVM):** Boots the same ephemeral Alpine Linux microVM used on macOS via `/dev/kvm` and a bundled or auto-cached Alpine musl QEMU runner—no `sudo`, host loop devices, host mounts, Docker, or host QEMU installation required.
+  Your user only needs read/write access to `/dev/kvm` (typically membership in the `kvm` group, e.g. `sudo usermod -aG kvm "$USER"` followed by a new login session).
+  Note that inside `-backend=vm`, `host_setup` commands run inside the guest VM (with `$IMAGE_PATH` set to `/dev/vda`), host-path `chroot.additional_mounts` bind mounts and host `qemu.binary` paths are not exposed into the guest, custom `source.unarchive_cmd` runs on the host for `image.method="existing"` and in the guest for `image.method="new"`, and `output.compress="tar.gz"` still invokes host `tar --sparse`.
 
 1. **Fetch & unpack**: Downloads and caches the source image, verifies its checksum, and extracts `.gz`, `.xz`, `.zst`, `.zip`, or [QCOW2](https://www.qemu.org/docs/master/interop/qcow2.html) files to a raw `.img` in pure Go (or creates a sparse `.img` when `image.method` is `"new"`).
 2. **Attach & resize**: Maps the raw image with `losetup --find --partscan --show` and waits for `udevadm settle` so partition nodes are ready (falling back to `partprobe` and `kpartx` inside containers).
@@ -233,7 +244,7 @@ On macOS, `imgbuild` works completely unprivileged—no `sudo`, [Docker](https:/
 1. **Prepare on the host**: Runs the same pure-Go download, checksum verification, extraction, and optional image growth directly on macOS, then copies your provision files and job config into a temporary staging folder.
 2. **Boot an ephemeral microVM**: Materializes its embedded [Alpine Linux](https://www.alpinelinux.org/) kernel and `initramfs` and boots a tiny Linux microVM via Apple's [`Virtualization.framework`](https://developer.apple.com/documentation/virtualization) (using [`Code-Hex/vz`](https://github.com/Code-Hex/vz) and the [`com.apple.security.virtualization`](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.virtualization) entitlement).
    The raw `.img` is attached directly as `/dev/vda`, your staged files are shared over [VirtioFS](https://virtio-fs.gitlab.io/), and the guest gets VirtIO NAT networking, entropy, and a live serial console.
-3. **Run the same Linux pipeline**: Inside the VM, PID 1 loads filesystem drivers (`ext4`, `btrfs`, `xfs`, `vfat`), configures DHCP, and enables [Apple Rosetta 2 for Linux](https://developer.apple.com/documentation/virtualization/running-intel-binaries-in-linux-vms-with-rosetta) for `x86_64` images on Apple Silicon (or embedded static QEMU for `armv7` and Intel Macs).
+3. **Run the same Linux pipeline**: Inside the VM, PID 1 loads filesystem drivers (`ext4`, `btrfs`, `xfs`, `vfat`), configures DHCP, and enables [Apple Rosetta 2 for Linux](https://developer.apple.com/documentation/virtualization/running-intel-binaries-in-linux-vms) for `x86_64` images on Apple Silicon (or embedded static QEMU for `armv7` and Intel Macs).
    It then runs the exact same Linux customization pipeline directly against `/dev/vda`.
 4. **Power off & package**: Once provisioning finishes, the guest syncs, unmounts cleanly, writes its result status back over [VirtioFS](https://virtio-fs.gitlab.io/), and shuts down immediately.
    Back on macOS, `imgbuild` optionally compresses and checksums the finished image.
