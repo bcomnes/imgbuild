@@ -8,6 +8,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -234,6 +235,99 @@ func TestLinuxKVMIntegration(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "guest customization failed") {
 		t.Fatalf("expected guest customization failure, got err=%v\nlogs:\n%s", err, failLogs.String())
+	}
+}
+
+// TestLinuxKVMPlainCLISmoke runs a compiled non-embedded imgbuild binary (from IMGBUILD_PLAIN_BIN)
+// outside the repository and without go on PATH, verifying static os.Executable() reuse builds
+// the cached Alpine VM bundle end-to-end.
+func TestLinuxKVMPlainCLISmoke(t *testing.T) {
+	plainBin := os.Getenv("IMGBUILD_PLAIN_BIN")
+	if plainBin == "" {
+		t.Skip("IMGBUILD_PLAIN_BIN not set")
+	}
+	if os.Geteuid() == 0 {
+		t.Fatal("KVM smoke test must run as a non-root user")
+	}
+	if err := checkKVMAccess("/dev/kvm", os.OpenFile); err != nil {
+		t.Skipf("skipping KVM smoke test: %v", err)
+	}
+
+	smokeDir := t.TempDir()
+	smokeCache := filepath.Join(smokeDir, "cache")
+	if err := os.MkdirAll(smokeCache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reuse pre-populated apk-cache when provided to avoid redundant Alpine downloads.
+	if seedCache := os.Getenv("IMGBUILD_TEST_CACHE_DIR"); seedCache != "" {
+		seedAPK := filepath.Join(seedCache, "apk-cache")
+		if info, err := os.Stat(seedAPK); err == nil && info.IsDir() {
+			if err := copyPathRecursive(seedAPK, filepath.Join(smokeCache, "apk-cache")); err != nil {
+				t.Fatalf("seed apk-cache: %v", err)
+			}
+		}
+	}
+
+	smokeBin := filepath.Join(smokeDir, "imgbuild")
+	if err := copyFile(plainBin, smokeBin, 0o755); err != nil {
+		t.Fatalf("copy plain binary: %v", err)
+	}
+
+	tarball := buildMinimalBusyboxRootfsTarGZ(t, runtime.GOARCH, smokeCache, filepath.Join(smokeDir, "rootfs.tar.gz"))
+	if err := os.WriteFile(filepath.Join(smokeDir, "motd.txt"), []byte("standalone-plain-cli-ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := Config{
+		Source: SourceConfig{
+			URLs:         []string{filepath.Base(tarball)},
+			ChecksumType: "none",
+		},
+		Image: ImageConfig{
+			Method:         "new",
+			Path:           "smoke.img",
+			Size:           "32M",
+			PartitionTable: "dos",
+			Partitions: []Partition{
+				{Index: 1, StartSector: 2048, Size: "0", Type: "83", Filesystem: "ext4", Mountpoint: "/"},
+			},
+		},
+		Provision: []ProvisionStep{
+			{Type: "file", Source: "motd.txt", Destination: "/etc/motd", Mode: "0644"},
+			{Type: "shell", Inline: []string{"test -f /etc/motd"}},
+		},
+		Output: OutputConfig{
+			Compress: "gz",
+			Checksum: "sha256",
+			KeepRaw:  false,
+		},
+	}
+	cfgBytes, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(smokeDir, "imgbuild.json")
+	if err := os.WriteFile(cfgPath, cfgBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(smokeBin, "build", "-backend=vm", "-cache-dir", smokeCache, cfgPath)
+	cmd.Dir = smokeDir
+	cmd.Env = []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=" + smokeDir,
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("standalone plain CLI build failed: %v\noutput:\n%s", err, out)
+	}
+
+	for _, name := range []string{"smoke.img.gz", "smoke.img.gz.sha256"} {
+		info, err := os.Stat(filepath.Join(smokeDir, name))
+		if err != nil || info.Size() == 0 {
+			t.Fatalf("expected non-empty output %s (err=%v)", name, err)
+		}
 	}
 }
 
