@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"syscall"
 
@@ -42,7 +43,10 @@ func buildQemuInvocation(cfg qemuRunConfig) (exe string, args []string, err erro
 	memMiB := max(defaultVMMemory(cfg.MemoryBytes)/(1024*1024), 256)
 
 	exe = cfg.Runner.LoaderPath
-	args = []string{"--library-path", cfg.Runner.LibraryPath, cfg.Runner.QemuPath}
+	if cfg.Runner.LibraryPath != "" {
+		args = append(args, "--library-path", cfg.Runner.LibraryPath)
+	}
+	args = append(args, cfg.Runner.QemuPath)
 	for _, dir := range cfg.Runner.DataDirs {
 		args = append(args, "-L", dir)
 	}
@@ -60,6 +64,13 @@ func buildQemuInvocation(cfg qemuRunConfig) (exe string, args []string, err erro
 		)
 	default:
 		return "", nil, fmt.Errorf("unsupported Linux VM architecture %q (supported: amd64, arm64)", cfg.Arch)
+	}
+
+	imagePath := cfg.ImagePath
+	if !filepath.IsAbs(imagePath) {
+		if abs, absErr := filepath.Abs(imagePath); absErr == nil {
+			imagePath = abs
+		}
 	}
 
 	args = append(args,
@@ -80,7 +91,7 @@ func buildQemuInvocation(cfg qemuRunConfig) (exe string, args []string, err erro
 		"-object", "rng-random,id=rng0,filename=/dev/urandom",
 		"-device", "virtio-rng-pci,rng=rng0,romfile=",
 		// Target raw disk image attached as /dev/vda (writeback works on both tmpfs and ext4).
-		"-drive", fmt.Sprintf("file=%s,format=raw,if=none,id=disk0,cache=writeback", formatQemuOptValue(cfg.ImagePath)),
+		"-drive", fmt.Sprintf("file=%s,format=raw,if=none,id=disk0,cache=writeback", formatQemuOptValue(imagePath)),
 		"-device", "virtio-blk-pci,drive=disk0,romfile=",
 		// Unprivileged user-mode NAT networking via bundled libslirp (no inbound port forwards).
 		"-netdev", "user,id=net0",

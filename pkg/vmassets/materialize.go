@@ -211,9 +211,18 @@ func extractTarZst(tarZstBytes []byte, destDir string) error {
 	}
 	defer zr.Close()
 
-	cleanRoot, err := filepath.Abs(destDir)
+	root, err := os.OpenRoot(destDir)
 	if err != nil {
 		return err
+	}
+	defer root.Close()
+
+	ensureParent := func(rel string) error {
+		dir := filepath.Dir(rel)
+		if dir == "." || dir == "" {
+			return nil
+		}
+		return root.MkdirAll(dir, 0o755)
 	}
 
 	tr := tar.NewReader(zr)
@@ -226,32 +235,29 @@ func extractTarZst(tarZstBytes []byte, destDir string) error {
 			return err
 		}
 
-		rel := filepath.Clean(hdr.Name)
+		rel := filepath.Clean(filepath.FromSlash(hdr.Name))
 		if rel == "." || rel == "" {
 			continue
 		}
 		if filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
 			return fmt.Errorf("invalid archive entry path %q", hdr.Name)
 		}
-		target := filepath.Join(cleanRoot, rel)
-		if target != cleanRoot && !strings.HasPrefix(target, cleanRoot+string(filepath.Separator)) {
-			return fmt.Errorf("archive entry %q escapes destination", hdr.Name)
-		}
 
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o755); err != nil {
+			if err := root.MkdirAll(rel, 0o755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			if err := ensureParent(rel); err != nil {
 				return err
 			}
+			_ = root.Remove(rel)
 			mode := os.FileMode(hdr.Mode & 0o777)
 			if mode == 0 {
 				mode = 0o644
 			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			f, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode)
 			if err != nil {
 				return err
 			}
@@ -263,18 +269,18 @@ func extractTarZst(tarZstBytes []byte, destDir string) error {
 				return err
 			}
 		case tar.TypeSymlink:
-			if filepath.IsAbs(hdr.Linkname) {
+			if filepath.IsAbs(hdr.Linkname) || strings.HasPrefix(hdr.Linkname, "/") {
 				return fmt.Errorf("archive symlink %q has absolute target %q", hdr.Name, hdr.Linkname)
 			}
-			resolved := filepath.Clean(filepath.Join(filepath.Dir(target), hdr.Linkname))
-			if resolved != cleanRoot && !strings.HasPrefix(resolved, cleanRoot+string(filepath.Separator)) {
+			resolved := filepath.Clean(filepath.Join(filepath.Dir(rel), filepath.FromSlash(hdr.Linkname)))
+			if resolved == "." || resolved == ".." || strings.HasPrefix(resolved, ".."+string(filepath.Separator)) || filepath.IsAbs(resolved) {
 				return fmt.Errorf("archive symlink %q target %q escapes destination", hdr.Name, hdr.Linkname)
 			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			if err := ensureParent(rel); err != nil {
 				return err
 			}
-			_ = os.Remove(target)
-			if err := os.Symlink(hdr.Linkname, target); err != nil {
+			_ = root.Remove(rel)
+			if err := root.Symlink(hdr.Linkname, rel); err != nil {
 				return err
 			}
 		}

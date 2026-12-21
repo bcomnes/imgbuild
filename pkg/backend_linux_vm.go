@@ -153,6 +153,11 @@ func (s linuxProcessSupervisor) Run(ctx context.Context, exe string, args []stri
 		Pdeathsig: syscall.SIGKILL,
 	}
 
+	// Pin this goroutine to its OS thread until cmd.Wait finishes because Linux
+	// delivers PR_SET_PDEATHSIG when the spawning OS thread exits, not the process.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	if err := cmd.Start(); err != nil {
 		_ = stdinR.Close()
 		return fmt.Errorf("start Linux KVM VM (%s): %w", exe, err)

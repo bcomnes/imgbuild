@@ -93,6 +93,10 @@ func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, imagePath st
 }
 
 func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPath, imagePath, stageDir, sourceDir string, stdout io.Writer) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	bootLoader, err := vz.NewLinuxBootLoader(
 		kernelPath,
 		vz.WithInitrd(initramfsPath),

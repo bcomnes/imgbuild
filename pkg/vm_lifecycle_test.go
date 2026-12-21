@@ -148,6 +148,9 @@ func TestStageIsolatedSourceArchiveHardlinkAndSymlink(t *testing.T) {
 	if srcDir == cacheDir {
 		t.Fatal("sourceDir must not be the shared cacheDir itself")
 	}
+	if srcDir != filepath.Join(stageDir, "source") {
+		t.Fatalf("expected same-filesystem hardlink inside stageDir/source, got %q", srcDir)
+	}
 
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
@@ -289,6 +292,27 @@ func TestBuildQemuInvocationAMD64AndARM64(t *testing.T) {
 		Runner:        runner,
 	}); err == nil {
 		t.Fatal("expected error for unsupported architecture")
+	}
+
+	// Empty LibraryPath omits --library-path, and relative ImagePath with ':' is absolutized.
+	noLibRunner := *runner
+	noLibRunner.LibraryPath = ""
+	_, relArgs, err := buildQemuInvocation(qemuRunConfig{
+		Arch:          "amd64",
+		KernelPath:    "/cache/vmlinuz",
+		InitramfsPath: "/cache/initramfs.cpio.gz",
+		ImagePath:     "build:1/disk.img",
+		StageDir:      "/tmp/stage",
+		Runner:        &noLibRunner,
+	})
+	if err != nil {
+		t.Fatalf("buildQemuInvocation(relative image) failed: %v", err)
+	}
+	if slices.Contains(relArgs, "--library-path") {
+		t.Errorf("unexpected --library-path when LibraryPath is empty: %v", relArgs)
+	}
+	if !strings.Contains(strings.Join(relArgs, " "), "file=/") {
+		t.Errorf("expected relative ImagePath with ':' to be absolutized in -drive arg: %v", relArgs)
 	}
 }
 

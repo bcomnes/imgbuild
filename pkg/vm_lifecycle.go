@@ -162,22 +162,28 @@ func stageIsolatedSourceArchiveWithLink(
 		return "", "", nil, fmt.Errorf("source archive %s is a directory", resolvedSource)
 	}
 
-	// Try creating a private sibling directory on the same filesystem for a zero-copy hardlink.
+	// Prefer a zero-copy hardlink inside stageDir/source so we never touch the user's source directory.
+	fallbackDir := filepath.Join(stageDir, "source")
+	if err := os.MkdirAll(fallbackDir, 0o700); err != nil {
+		return "", "", nil, fmt.Errorf("create staged source dir: %w", err)
+	}
+	stagedDst := filepath.Join(fallbackDir, sourceName)
+	if linkErr := linkFn(resolvedSource, stagedDst); linkErr == nil {
+		return fallbackDir, sourceName, func() { _ = os.RemoveAll(fallbackDir) }, nil
+	}
+
+	// If stageDir is on a different filesystem (EXDEV), try a private sibling dir on the source filesystem.
 	if isoDir, mkErr := os.MkdirTemp(filepath.Dir(resolvedSource), ".imgbuild-src-*"); mkErr == nil {
 		dst := filepath.Join(isoDir, sourceName)
 		if linkErr := linkFn(resolvedSource, dst); linkErr == nil {
+			_ = os.RemoveAll(fallbackDir)
 			return isoDir, sourceName, func() { _ = os.RemoveAll(isoDir) }, nil
 		}
 		_ = os.RemoveAll(isoDir)
 	}
 
-	// Fall back to copying the archive into a private directory under stageDir.
-	fallbackDir := filepath.Join(stageDir, "source")
-	if err := os.MkdirAll(fallbackDir, 0o700); err != nil {
-		return "", "", nil, fmt.Errorf("create fallback source dir: %w", err)
-	}
-	dst := filepath.Join(fallbackDir, sourceName)
-	if err := copyFile(resolvedSource, dst, 0o444); err != nil {
+	// Fall back to copying the archive into stageDir/source.
+	if err := copyFile(resolvedSource, stagedDst, 0o444); err != nil {
 		return "", "", nil, fmt.Errorf("copy source archive %s: %w", resolvedSource, err)
 	}
 	return fallbackDir, sourceName, nil, nil
@@ -399,7 +405,10 @@ func resolveAutoGuestBinary(goArch string) (guestBin []byte, repoRoot string, er
 		}
 	}
 
-	return nil, "", errors.New("no embedded microVM assets found and current binary cannot be reused inside Alpine initramfs; rebuild with 'CGO_ENABLED=0 go build .' or 'go generate -tags embedassets ./... && go build -tags embedassets .', or pass -vm-kernel and -vm-initramfs")
+	if runtime.GOOS == "linux" {
+		return nil, "", errors.New("no embedded microVM assets found and current binary cannot be reused inside Alpine initramfs; rebuild with 'CGO_ENABLED=0 go build .' or 'go generate -tags embedassets ./... && go build -tags embedassets .', or pass -vm-kernel and -vm-initramfs")
+	}
+	return nil, "", errors.New("no embedded microVM assets found and no imgbuild source checkout with 'go' in PATH was found to cross-compile the Linux guest binary; rebuild with 'go generate -tags embedassets ./... && go build -tags embedassets .', or pass -vm-kernel and -vm-initramfs")
 }
 
 func isStaticLinuxELF(path, goArch string) bool {

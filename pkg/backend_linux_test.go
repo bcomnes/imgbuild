@@ -70,6 +70,23 @@ func TestLinuxProcessSupervisorGracefulCancel(t *testing.T) {
 	}
 }
 
+func TestLinuxProcessSupervisorEscalatesToSIGKILL(t *testing.T) {
+	sup := linuxProcessSupervisor{gracePeriod: 150 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+	start := time.Now()
+	err := sup.Run(ctx, "/bin/sh", []string{"-c", "trap '' TERM; sleep 30 & wait"}, &bytes.Buffer{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("sup.Run error = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(start); elapsed < 150*time.Millisecond || elapsed > 3*time.Second {
+		t.Fatalf("unexpected SIGKILL escalation duration: %v", elapsed)
+	}
+}
+
 func TestLinuxVMBackendCustomizeStatusAndCleanup(t *testing.T) {
 	dir := t.TempDir()
 	fakeKVM := filepath.Join(dir, "kvm")

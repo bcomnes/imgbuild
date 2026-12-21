@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -141,9 +142,54 @@ func TestMaterializeQemuSystem(t *testing.T) {
 	if b1.RootDir != b2.RootDir {
 		t.Fatalf("cache dir changed: %s vs %s", b1.RootDir, b2.RootDir)
 	}
+
+	// Concurrent MaterializeQemuSystem calls sharing an empty cacheDir must all succeed.
+	concurrentCache := t.TempDir()
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for range 4 {
+		wg.Go(func() {
+			b, err := MaterializeQemuSystem(concurrentCache, "amd64", buf.Bytes())
+			if err != nil {
+				errs <- err
+				return
+			}
+			if _, statErr := os.Stat(b.QemuPath); statErr != nil {
+				errs <- statErr
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent MaterializeQemuSystem failed: %v", err)
+	}
 }
 
 func TestExtractTarZstRejectsEscapingSymlinks(t *testing.T) {
+	makeArchive := func(t *testing.T, entries []tar.Header, bodies [][]byte) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		zw, err := zstd.NewWriter(&buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tw := tar.NewWriter(zw)
+		for i, hdr := range entries {
+			if err := tw.WriteHeader(&hdr); err != nil {
+				t.Fatal(err)
+			}
+			if i < len(bodies) && len(bodies[i]) > 0 {
+				if _, err := tw.Write(bodies[i]); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		_ = tw.Close()
+		_ = zw.Close()
+		return buf.Bytes()
+	}
+
 	for _, tc := range []struct {
 		name   string
 		link   string
@@ -151,28 +197,66 @@ func TestExtractTarZstRejectsEscapingSymlinks(t *testing.T) {
 	}{
 		{name: "absolute symlink target", link: "lib/bad.so", target: "/etc/passwd"},
 		{name: "relative symlink escape", link: "lib/bad.so", target: "../../outside"},
+		{name: "symlink pointing to root", link: "a/b", target: ".."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			zw, err := zstd.NewWriter(&buf)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tw := tar.NewWriter(zw)
-			if err := tw.WriteHeader(&tar.Header{
+			archive := makeArchive(t, []tar.Header{{
 				Name:     tc.link,
 				Typeflag: tar.TypeSymlink,
 				Mode:     0o777,
 				Linkname: tc.target,
-			}); err != nil {
-				t.Fatal(err)
-			}
-			_ = tw.Close()
-			_ = zw.Close()
+			}}, nil)
 
-			if err := extractTarZst(buf.Bytes(), t.TempDir()); err == nil {
+			if err := extractTarZst(archive, t.TempDir()); err == nil {
 				t.Fatalf("expected extractTarZst to reject %s (%s -> %s)", tc.name, tc.link, tc.target)
 			}
 		})
 	}
+
+	t.Run("chained symlink escape", func(t *testing.T) {
+		parent := t.TempDir()
+		dest := filepath.Join(parent, "dest")
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		archive := makeArchive(t, []tar.Header{
+			{Name: "a/b", Typeflag: tar.TypeSymlink, Mode: 0o777, Linkname: ".."},
+			{Name: "a/b/c", Typeflag: tar.TypeSymlink, Mode: 0o777, Linkname: ".."},
+			{Name: "a/b/c/evil", Typeflag: tar.TypeReg, Mode: 0o644, Size: 4},
+		}, [][]byte{nil, nil, []byte("evil")})
+
+		if err := extractTarZst(archive, dest); err == nil {
+			t.Fatal("expected extractTarZst to reject chained symlink escape")
+		}
+		if _, err := os.Stat(filepath.Join(parent, "evil")); !os.IsNotExist(err) {
+			t.Fatal("chained symlink escape wrote outside destination directory")
+		}
+	})
+
+	t.Run("regular file replaces prior symlink without overwriting target", func(t *testing.T) {
+		dest := t.TempDir()
+		archive := makeArchive(t, []tar.Header{
+			{Name: "lib/real.so", Typeflag: tar.TypeReg, Mode: 0o644, Size: 8},
+			{Name: "lib/link.so", Typeflag: tar.TypeSymlink, Mode: 0o777, Linkname: "real.so"},
+			{Name: "lib/link.so", Typeflag: tar.TypeReg, Mode: 0o644, Size: 9},
+		}, [][]byte{[]byte("original"), nil, []byte("overwrote")})
+
+		if err := extractTarZst(archive, dest); err != nil {
+			t.Fatalf("extractTarZst failed: %v", err)
+		}
+		realBytes, err := os.ReadFile(filepath.Join(dest, "lib", "real.so"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(realBytes) != "original" {
+			t.Fatalf("symlink target was overwritten: got %q, want original", realBytes)
+		}
+		linkBytes, err := os.ReadFile(filepath.Join(dest, "lib", "link.so"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(linkBytes) != "overwrote" {
+			t.Fatalf("replacement regular file = %q, want overwrote", linkBytes)
+		}
+	})
 }
