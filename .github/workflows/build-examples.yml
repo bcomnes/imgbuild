@@ -1,0 +1,84 @@
+name: build-examples
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which example image(s) to build
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - alpine-arm64
+          - archlinux-x86_64
+          - archlinux-arm-rpi5
+          - archlinux-arm-rpi5-cm5
+
+permissions: {}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Select example image matrix
+        id: matrix
+        env:
+          TARGET: ${{ inputs.target || 'all' }}
+        run: ./scripts/ci-example-matrix.sh
+
+  build:
+    needs: prepare
+    runs-on: ${{ matrix.example.runner }}
+    permissions:
+      contents: read
+
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Cache downloaded base images
+        uses: actions/cache@v5
+        with:
+          path: .imgbuild-cache
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.example.name }}-imgbuild-cache
+
+      - name: Build example image
+        env:
+          CONFIG_PATH: ${{ matrix.example.config }}
+          VAR_FILE: ${{ matrix.example.var_file }}
+          ARTIFACT_NAME: ${{ matrix.example.artifact }}
+          IMGBUILD_CACHE_DIR: ${{ github.workspace }}/.imgbuild-cache
+        run: ./scripts/ci-build-example.sh
+
+      - name: Upload compressed image artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.example.artifact }}.gz
+          path: dist/${{ matrix.example.artifact }}.gz
+
+      - name: Upload checksum artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.example.artifact }}.gz.sha256
+          path: dist/${{ matrix.example.artifact }}.gz.sha256
