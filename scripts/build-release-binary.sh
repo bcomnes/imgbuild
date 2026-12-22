@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds a self-contained imgbuild release binary with embedded platform assets
 # (-tags embedassets) and packages a release tarball into ARTIFACTS_DIR (default: dist).
-# Used by both GitHub Actions (release-binaries.yml) and local releases (publish-release.sh).
+# Invoked by scripts/pre-publish-release.sh via goversion publish (locally and in CI).
 #
 # Required env vars:
 #   TARGET_OS      Target GOOS (linux or darwin)

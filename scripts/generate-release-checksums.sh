@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generates SHA256SUMS.txt across all *.tar.gz release archives in ARTIFACTS_DIR (default: dist).
-# Used by both the goversion pre-publish hook (local releases) and release-binaries.yml (CI).
+# Invoked by scripts/pre-publish-release.sh via goversion publish (locally and in CI).
 set -euo pipefail
 
 artifacts_dir="${ARTIFACTS_DIR:-dist}"

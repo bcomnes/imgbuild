@@ -25,11 +25,9 @@ permissions: {}
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     permissions:
       contents: write
-    outputs:
-      tag: ${{ steps.bump.outputs.release-tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,22 +39,12 @@ jobs:
         with:
           go-version-file: go.mod
           check-latest: true
+          cache: false
 
       - run: make all
 
-      - id: bump
-        uses: bcomnes/go-bump@v0
+      - uses: bcomnes/go-bump@v0
         with:
           version-type: ${{ inputs.version-type }}
           new-version: ${{ inputs.new-version }}
           github-token: ${{ github.token }}
-          pre-publish: make all
-          upload-release-assets: 'false'
-
-  publish-binaries:
-    needs: release
-    permissions:
-      contents: write
-    uses: ./.github/workflows/release-binaries.yml
-    with:
-      tag: ${{ needs.release.outputs.tag }}
