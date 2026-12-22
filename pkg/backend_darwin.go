@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/Code-Hex/vz/v3"
 )
@@ -210,13 +211,29 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	for {
 		select {
 		case <-ctx.Done():
+			vmErr = ctx.Err()
+			stopped := false
 			if vm.CanRequestStop() {
-				_, _ = vm.RequestStop()
+				if ok, _ := vm.RequestStop(); ok {
+					timer := time.NewTimer(5 * time.Second)
+				waitStop:
+					for {
+						select {
+						case st := <-stateCh:
+							if st == vz.VirtualMachineStateStopped || st == vz.VirtualMachineStateError {
+								stopped = true
+								break waitStop
+							}
+						case <-timer.C:
+							break waitStop
+						}
+					}
+					timer.Stop()
+				}
 			}
-			if vm.CanStop() {
+			if !stopped && vm.CanStop() {
 				_ = vm.Stop()
 			}
-			vmErr = ctx.Err()
 			goto done
 		case st := <-stateCh:
 			switch st {

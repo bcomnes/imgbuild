@@ -429,48 +429,30 @@ func downloadCachedHTTP(ctx context.Context, rawURL, filename string, spec Check
 		return "", fmt.Errorf("HTTP %d downloading %s", resp.StatusCode, rawURL)
 	}
 
-	tmpFile, err := os.CreateTemp(cacheDir, ".download-*.part")
-	if err != nil {
-		return "", fmt.Errorf("create temp download file: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	cleanupTmp := true
-	defer func() {
-		if cleanupTmp {
-			_ = os.Remove(tmpPath)
+	if err := fsutil.WriteAtomicFunc(targetPath, 0o644, func(tmpFile *os.File) error {
+		var w io.Writer = tmpFile
+		var h hash.Hash
+		if spec.Algo != "" {
+			h, err = newHasher(spec.Algo)
+			if err != nil {
+				return err
+			}
+			w = io.MultiWriter(tmpFile, h)
 		}
-	}()
 
-	var w io.Writer = tmpFile
-	var h hash.Hash
-	if spec.Algo != "" {
-		h, err = newHasher(spec.Algo)
-		if err != nil {
-			_ = tmpFile.Close()
-			return "", err
+		if _, err := io.Copy(w, fsutil.ContextReader(ctx, resp.Body)); err != nil {
+			return fmt.Errorf("download %s: %w", rawURL, err)
 		}
-		w = io.MultiWriter(tmpFile, h)
-	}
-
-	if _, err := io.Copy(w, resp.Body); err != nil {
-		_ = tmpFile.Close()
-		return "", fmt.Errorf("download %s: %w", rawURL, err)
-	}
-	if err := tmpFile.Close(); err != nil {
+		if h != nil {
+			got := hex.EncodeToString(h.Sum(nil))
+			if got != spec.Digest {
+				return fmt.Errorf("%s checksum mismatch for %s (got %s, want %s)", spec.Algo, rawURL, got, spec.Digest)
+			}
+		}
+		return nil
+	}); err != nil {
 		return "", err
 	}
-
-	if h != nil {
-		got := hex.EncodeToString(h.Sum(nil))
-		if got != spec.Digest {
-			return "", fmt.Errorf("%s checksum mismatch for %s (got %s, want %s)", spec.Algo, rawURL, got, spec.Digest)
-		}
-	}
-
-	if err := os.Rename(tmpPath, targetPath); err != nil {
-		return "", fmt.Errorf("commit cached image: %w", err)
-	}
-	cleanupTmp = false
 	logf(log, "Saved image to cache: %s\n", targetPath)
 	return targetPath, nil
 }

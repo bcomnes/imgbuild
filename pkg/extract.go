@@ -121,7 +121,9 @@ func extractGzip(ctx context.Context, archivePath, destPath string) error {
 	// Support valid concatenated multistream gzip files while ignoring trailing
 	// non-gzip metadata bytes (such as OpenWrt firmware trailers), matching gzip(1).
 	pr, pw := io.Pipe()
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		for {
 			gz.Multistream(false)
 			if _, err := io.Copy(pw, fsutil.ContextReader(ctx, gz)); err != nil {
@@ -142,6 +144,10 @@ func extractGzip(ctx context.Context, archivePath, destPath string) error {
 				return
 			}
 		}
+	}()
+	defer func() {
+		_ = pr.Close()
+		<-done
 	}()
 
 	return fsutil.WriteReaderAtomic(destPath, pr, 0o644)

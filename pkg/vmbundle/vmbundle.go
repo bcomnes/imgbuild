@@ -93,12 +93,12 @@ func ResolveQemuSystemRunner(
 		return nil, err
 	}
 
-	apkCacheDir := filepath.Join(cacheDir, "apk-cache")
-	idx, err := assetbuilder.FetchAPKIndexWithOptions(ctx, assetbuilder.DefaultAlpineMirror, assetbuilder.DefaultAlpineVersion, alpineArch, []string{"main", "community"}, assetbuilder.FetchAPKIndexOptions{
+	repo := assetbuilder.AlpineRepo{
+		CacheDir:   filepath.Join(cacheDir, "apk-cache"),
 		HTTPClient: httpClient,
-		CacheDir:   apkCacheDir,
 		Log:        stdout,
-	})
+	}
+	idx, err := repo.FetchIndex(ctx, alpineArch, []string{"main", "community"}, false)
 	if err != nil {
 		return nil, fmt.Errorf("fetch Alpine package index for auto-cached QEMU runner: %w", err)
 	}
@@ -120,14 +120,10 @@ func ResolveQemuSystemRunner(
 		defer os.RemoveAll(tmpDir)
 
 		if err := assetbuilder.BuildQemuSystemBundle(ctx, assetbuilder.BuildOptions{
-			AlpineRepo: assetbuilder.AlpineRepo{
-				CacheDir:   apkCacheDir,
-				HTTPClient: httpClient,
-				Log:        stdout,
-			},
-			Arch:      goArch,
-			OutputDir: tmpDir,
-			Index:     idx,
+			AlpineRepo: repo,
+			Arch:       goArch,
+			OutputDir:  tmpDir,
+			Index:      idx,
 		}); err != nil {
 			return nil, fmt.Errorf("auto-build QEMU runner bundle: %w", err)
 		}
@@ -157,12 +153,12 @@ func ensureAutoCachedVMBundle(
 		return "", "", err
 	}
 
-	apkCacheDir := filepath.Join(cacheDir, "apk-cache")
-	idx, err := assetbuilder.FetchAPKIndexWithOptions(ctx, assetbuilder.DefaultAlpineMirror, assetbuilder.DefaultAlpineVersion, alpineArch, []string{"main", "community"}, assetbuilder.FetchAPKIndexOptions{
+	repo := assetbuilder.AlpineRepo{
+		CacheDir:   filepath.Join(cacheDir, "apk-cache"),
 		HTTPClient: httpClient,
-		CacheDir:   apkCacheDir,
 		Log:        stdout,
-	})
+	}
+	idx, err := repo.FetchIndex(ctx, alpineArch, []string{"main", "community"}, false)
 	if err != nil {
 		return "", "", fmt.Errorf("fetch Alpine package index for auto-cached VM bundle: %w", err)
 	}
@@ -204,11 +200,7 @@ func ensureAutoCachedVMBundle(
 		defer os.RemoveAll(tmpDir)
 
 		if err := assetbuilder.BuildVMBundle(ctx, assetbuilder.BuildOptions{
-			AlpineRepo: assetbuilder.AlpineRepo{
-				CacheDir:   apkCacheDir,
-				HTTPClient: httpClient,
-				Log:        stdout,
-			},
+			AlpineRepo:  repo,
 			RepoRoot:    repoRoot,
 			Arch:        goArch,
 			OutputDir:   tmpDir,

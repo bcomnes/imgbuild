@@ -54,9 +54,13 @@ func PackageOutput(ctx context.Context, runner CommandRunner, rawImagePath strin
 	case "tar.gz":
 		dst := rawImagePath + ".tar.gz"
 		logf(log, "Archiving sparse image %s -> %s\n", rawImagePath, dst)
-		if _, err := runner.Run(ctx, CmdSpec{
-			Name: "tar",
-			Args: []string{"--sparse", "-czf", dst, "-C", filepath.Dir(rawImagePath), filepath.Base(rawImagePath)},
+		if err := fsutil.WriteAtomicFunc(dst, 0o644, func(f *os.File) error {
+			_, err := runner.Run(ctx, CmdSpec{
+				Name:   "tar",
+				Args:   []string{"--sparse", "-czf", "-", "-C", filepath.Dir(rawImagePath), filepath.Base(rawImagePath)},
+				Stdout: f,
+			})
+			return err
 		}); err != nil {
 			return nil, fmt.Errorf("compress tar.gz: %w", err)
 		}
@@ -79,7 +83,7 @@ func PackageOutput(ctx context.Context, runner CommandRunner, rawImagePath strin
 		}
 		checksumPath := res.OutputPath + "." + out.Checksum
 		line := fmt.Sprintf("%s  %s\n", digest, filepath.Base(res.OutputPath))
-		if err := os.WriteFile(checksumPath, []byte(line), 0o644); err != nil {
+		if err := fsutil.WriteFileAtomic(checksumPath, []byte(line), 0o644); err != nil {
 			return nil, fmt.Errorf("write checksum file %s: %w", checksumPath, err)
 		}
 		res.Checksum = digest
