@@ -109,6 +109,11 @@ source <(imgbuild completion bash)
 source <(imgbuild completion zsh)
 ```
 
+The Homebrew formula does not yet install completion files, so Homebrew users should use the setup above for now.
+Once a release includes these scripts, the [tap](https://github.com/bcomnes/homebrew-tap) can install them in Homebrew’s standard Bash and Zsh completion directories instead.
+Bash can use the current script as-is; Zsh needs an autoloadable `_imgbuild` file rather than the sourceable output shown above.
+Then users with Bash completion or Zsh’s `compinit` enabled won’t need an `imgbuild`-specific startup line.
+
 ### Example Configuration (`imgbuild.json`)
 
 ```json
