@@ -14,6 +14,16 @@ Works natively on **Linux** (with `sudo`), rootless on **Linux** inside a KVM mi
 
 ## Install
 
+### Prebuilt Binaries ([GitHub Releases](https://github.com/bcomnes/imgbuild/releases))
+
+Download a self-contained tarball for `linux/amd64`, `linux/arm64`, `darwin/arm64`, or `darwin/amd64` from the [GitHub Releases](https://github.com/bcomnes/imgbuild/releases) page, along with `SHA256SUMS.txt` for verification.
+Each release binary is built with `-tags embedassets` (including the embedded Linux microVM and static QEMU interpreters), and macOS binaries are ad-hoc signed with the `com.apple.security.virtualization` entitlement.
+If your browser quarantines a downloaded macOS archive, clear the quarantine attribute before running `imgbuild`:
+
+```console
+xattr -d com.apple.quarantine ./imgbuild
+```
+
 ### [Homebrew](https://brew.sh/) (macOS & Linux)
 
 ```console
