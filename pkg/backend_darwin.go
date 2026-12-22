@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/Code-Hex/vz/v3"
+	"github.com/bcomnes/imgbuild/pkg/vmbundle"
 )
 
 // DarwinBackend customizes Linux disk images on macOS using a self-contained
@@ -37,7 +38,7 @@ func resolvePlatformBackend(name string) (Backend, error) {
 	case "", "vm":
 		return defaultBackend(), nil
 	case "native":
-		return nil, errors.New("-backend=native is only supported on Linux; use -backend=vm or omit -backend on macOS")
+		return nil, errors.New("native backend is only supported on Linux; use the vm backend on macOS")
 	default:
 		return nil, fmt.Errorf("unsupported backend %q on darwin (supported: vm)", name)
 	}
@@ -49,13 +50,13 @@ func (b *DarwinBackend) Preflight(_ context.Context, _ *Config, opts BuildOption
 	if err := validateVMArch(runtime.GOARCH); err != nil {
 		return err
 	}
-	return validateVMOverridePaths(cmp.Or(opts.VMKernel, b.KernelPath), cmp.Or(opts.VMInitramfs, b.InitramfsPath))
+	return vmbundle.ValidateOverridePaths(cmp.Or(opts.VMKernel, b.KernelPath), cmp.Or(opts.VMInitramfs, b.InitramfsPath))
 }
 
-// Customize boots an ephemeral Linux microVM with imagePath attached as /dev/vda,
+// Customize boots an ephemeral Linux microVM with input.ImagePath attached as /dev/vda,
 // shares staged provisioning files via VirtioFS, streams live console output,
 // and waits for clean guest shutdown.
-func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, imagePath string, opts BuildOptions) error {
+func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, input CustomizeInput, opts BuildOptions) error {
 	if err := b.Preflight(ctx, cfg, opts); err != nil {
 		return err
 	}
@@ -65,7 +66,7 @@ func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, imagePath st
 		return err
 	}
 
-	kernelPath, initramfsPath, err := resolveVMAssets(
+	kernelPath, initramfsPath, err := vmbundle.ResolveVMAssets(
 		ctx,
 		cacheDir,
 		runtime.GOARCH,
@@ -78,14 +79,14 @@ func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, imagePath st
 		return err
 	}
 
-	sess, err := prepareVMSession(cfg, imagePath, opts)
+	sess, err := prepareVMSession(cfg, input, opts)
 	if err != nil {
 		return err
 	}
 	defer sess.Cleanup()
 
-	logf(opts.Stdout, "Booting ephemeral Linux microVM (%s) for %s\n", runtime.GOARCH, imagePath)
-	if err := b.runMicroVM(ctx, kernelPath, initramfsPath, imagePath, sess.StageDir, sess.SourceDir, opts.Stdout); err != nil {
+	logf(opts.Stdout, "Booting ephemeral Linux microVM (%s) for %s\n", runtime.GOARCH, input.ImagePath)
+	if err := b.runMicroVM(ctx, kernelPath, initramfsPath, input.ImagePath, sess.StageDir, sess.SourceDir, opts.Stdout); err != nil {
 		return err
 	}
 

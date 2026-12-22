@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	imgbuild "github.com/bcomnes/imgbuild/pkg"
+	"github.com/bcomnes/imgbuild/pkg/termstyle"
 )
 
 // stringSliceFlag implements flag.Value for repeatable string flags (such as -var-file).
@@ -68,8 +69,11 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	errStyle := termstyle.Detect(stderr)
+	outStyle := termstyle.Detect(stdout)
+
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, "error: expected exactly one config file argument"))
+		fmt.Fprintln(stderr, errStyle.Error("error: expected exactly one config file argument"))
 		fs.Usage()
 		return 2
 	}
@@ -80,7 +84,7 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 		CheckSchema: checkSchema,
 	})
 	if err != nil {
-		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("validation failed: %v", err)))
+		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("validation failed: %v", err)))
 		return 1
 	}
 
@@ -94,7 +98,7 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	fmt.Fprintln(stdout, imgbuild.StyleSuccess(stdout, fmt.Sprintf("Configuration is valid: %s", fs.Arg(0))))
+	fmt.Fprintln(stdout, outStyle.Success(fmt.Sprintf("Configuration is valid: %s", fs.Arg(0))))
 	fmt.Fprintf(stdout, "  Source:     %s\n", cfg.Source.URLs[0])
 	fmt.Fprintf(stdout, "  Image:      %s", cfg.Image.Path)
 	if cfg.Image.Method == "new" {

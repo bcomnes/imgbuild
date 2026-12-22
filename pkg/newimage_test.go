@@ -51,7 +51,7 @@ func TestRunLinuxPipelineNewMethod(t *testing.T) {
 	err := RunLinuxPipeline(context.Background(), cfg, LinuxPipelineOptions{
 		DirectDevice:      "/dev/vda",
 		SourceArchivePath: "/mnt/source/ArchLinuxARM-rpi-aarch64-latest.tar.gz",
-		HostArch:          "arm64",
+		hostArch:          "arm64",
 		Runner:            mr,
 	})
 	if err != nil {

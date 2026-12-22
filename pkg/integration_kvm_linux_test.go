@@ -18,7 +18,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bcomnes/imgbuild/pkg/arch"
 	"github.com/bcomnes/imgbuild/pkg/assetbuilder"
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
 // TestLinuxKVMIntegration exercises the rootless Linux VM backend (-backend=vm) as a non-root user
@@ -263,14 +265,14 @@ func TestLinuxKVMPlainCLISmoke(t *testing.T) {
 	if seedCache := os.Getenv("IMGBUILD_TEST_CACHE_DIR"); seedCache != "" {
 		seedAPK := filepath.Join(seedCache, "apk-cache")
 		if info, err := os.Stat(seedAPK); err == nil && info.IsDir() {
-			if err := copyPathRecursive(seedAPK, filepath.Join(smokeCache, "apk-cache")); err != nil {
+			if err := fsutil.CopyPathRecursive(seedAPK, filepath.Join(smokeCache, "apk-cache")); err != nil {
 				t.Fatalf("seed apk-cache: %v", err)
 			}
 		}
 	}
 
 	smokeBin := filepath.Join(smokeDir, "imgbuild")
-	if err := copyFile(plainBin, smokeBin, 0o755); err != nil {
+	if err := fsutil.CopyFile(plainBin, smokeBin, 0o755); err != nil {
 		t.Fatalf("copy plain binary: %v", err)
 	}
 
@@ -333,7 +335,7 @@ func TestLinuxKVMPlainCLISmoke(t *testing.T) {
 
 func buildMinimalBusyboxRootfsTarGZ(t *testing.T, goArch, cacheDir, outPath string) string {
 	t.Helper()
-	alpineArch, err := goArchToAlpine(goArch)
+	alpineArch, err := arch.GoToAlpine(goArch)
 	if err != nil {
 		t.Fatal(err)
 	}

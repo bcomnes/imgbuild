@@ -2,12 +2,16 @@ package imgbuild
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"strings"
 )
+
+// ErrUnsupportedBackend is returned by ResolveBackend when an unrecognized backend name is requested.
+var ErrUnsupportedBackend = errors.New("unsupported backend")
 
 // BuildOptions configures a Build run.
 type BuildOptions struct {
@@ -19,8 +23,6 @@ type BuildOptions struct {
 	VMKernel string
 	// VMInitramfs overrides the embedded microVM initramfs path (macOS or Linux VM backend).
 	VMInitramfs string
-	// SourceArchivePath is populated internally for image.method="new" builds with the downloaded rootfs tarball path.
-	SourceArchivePath string
 	// HTTPClient optionally overrides the HTTP client used for downloads.
 	HTTPClient *http.Client
 	// Runner optionally overrides external OS command execution.
@@ -31,6 +33,15 @@ type BuildOptions struct {
 	Stdout io.Writer
 	// Stderr receives warnings and error output.
 	Stderr io.Writer
+}
+
+// CustomizeInput carries the prepared host disk image and optional rootfs archive
+// passed by Build to Backend.Customize.
+type CustomizeInput struct {
+	// ImagePath is the raw disk image file to modify in place.
+	ImagePath string
+	// SourceArchivePath is the local rootfs archive path when cfg.Image.Method == "new".
+	SourceArchivePath string
 }
 
 // BuildResult reports the final artifacts written by Build.
@@ -55,10 +66,10 @@ type Backend interface {
 	// Preflight validates host prerequisites, backend flags, and platform support
 	// before Build downloads, extracts, or modifies any disk image.
 	Preflight(ctx context.Context, cfg *Config, opts BuildOptions) error
-	// Customize modifies the raw disk image at imagePath in place according to cfg.
+	// Customize modifies the raw disk image at input.ImagePath in place according to cfg.
 	// Implementations must honor ctx cancellation and ensure all guest/chroot mounts
 	// and disk attachments are flushed and released before returning.
-	Customize(ctx context.Context, cfg *Config, imagePath string, opts BuildOptions) error
+	Customize(ctx context.Context, cfg *Config, input CustomizeInput, opts BuildOptions) error
 }
 
 // GuestOptions configures RunGuest inside the ephemeral Linux microVM.
@@ -82,7 +93,7 @@ func ResolveBackend(name string) (Backend, error) {
 	case "", "native", "vm":
 		return resolvePlatformBackend(normalized)
 	default:
-		return nil, fmt.Errorf("unsupported backend %q (supported: native, vm)", name)
+		return nil, fmt.Errorf("%w %q (supported: native, vm)", ErrUnsupportedBackend, name)
 	}
 }
 
@@ -128,18 +139,19 @@ func Build(ctx context.Context, cfg *Config, opts BuildOptions) (*BuildResult, e
 	}
 
 	imagePath := ResolvePath(cfg.BaseDir, cfg.Image.Path)
+	customizeInput := CustomizeInput{ImagePath: imagePath}
 	if cfg.Image.Method == "new" {
 		if err := CreateSparseImage(imagePath, cfg.Image.SizeBytes, opts.Stdout); err != nil {
 			return nil, fmt.Errorf("create base image: %w", err)
 		}
-		opts.SourceArchivePath = sourcePath
+		customizeInput.SourceArchivePath = sourcePath
 	} else {
 		if err := ExtractImage(ctx, sourcePath, imagePath, cfg.Source.UnarchiveCmd, opts.Runner, opts.Stdout); err != nil {
 			return nil, fmt.Errorf("extract base image: %w", err)
 		}
 	}
 
-	if err := backend.Customize(ctx, cfg, imagePath, opts); err != nil {
+	if err := backend.Customize(ctx, cfg, customizeInput, opts); err != nil {
 		return nil, err
 	}
 

@@ -48,9 +48,13 @@ func TestStageGuestJobAndRunGuest(t *testing.T) {
 		},
 	}
 
-	jobPath, err := StageGuestJob(cfg, stageDir, true, false)
+	t.Setenv("FORCE_COLOR", "")
+	t.Setenv("NO_COLOR", "")
+
+	colorOn := true
+	jobPath, err := stageGuestJob(cfg, stageDir, true, false, "", &colorOn)
 	if err != nil {
-		t.Fatalf("StageGuestJob failed: %v", err)
+		t.Fatalf("stageGuestJob failed: %v", err)
 	}
 
 	// Verify staged files exist under stageDir/files/...
@@ -66,6 +70,9 @@ func TestStageGuestJobAndRunGuest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(string(raw), `"expand": true`) {
+		t.Fatalf("expected stageGuestJob to preserve config Expand flag without mutating Config: %s", raw)
+	}
 	rewritten := strings.ReplaceAll(string(raw), guestMountRoot, stageDir)
 	if err := os.WriteFile(jobPath, []byte(rewritten), 0o644); err != nil {
 		t.Fatal(err)
@@ -77,6 +84,14 @@ func TestStageGuestJobAndRunGuest(t *testing.T) {
 		Runner: mr,
 	}); err != nil {
 		t.Fatalf("RunGuest failed: %v", err)
+	}
+	if os.Getenv("FORCE_COLOR") != "" || os.Getenv("NO_COLOR") != "" {
+		t.Fatalf("RunGuest must not mutate process-wide color env vars")
+	}
+	for _, cmd := range mr.names() {
+		if cmd == "parted" || cmd == "resize2fs" {
+			t.Fatalf("RunGuest unexpectedly ran %s when GrowApplied=false", cmd)
+		}
 	}
 
 	st, err := ReadGuestStatus(stageDir, "status.json")

@@ -24,6 +24,6 @@ func (unsupportedBackend) Preflight(_ context.Context, _ *Config, _ BuildOptions
 }
 
 // Customize returns an unsupported-platform error on non-Linux, non-macOS hosts.
-func (unsupportedBackend) Customize(_ context.Context, _ *Config, _ string, _ BuildOptions) error {
+func (unsupportedBackend) Customize(_ context.Context, _ *Config, _ CustomizeInput, _ BuildOptions) error {
 	return fmt.Errorf("unsupported platform %s/%s; imgbuild supports linux and darwin", runtime.GOOS, runtime.GOARCH)
 }

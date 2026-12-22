@@ -2,15 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	imgbuild "github.com/bcomnes/imgbuild/pkg"
+	"github.com/bcomnes/imgbuild/pkg/termstyle"
 )
 
 func runBuildCommand(args []string, stdout, stderr io.Writer) int {
@@ -43,24 +44,23 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	errStyle := termstyle.Detect(stderr)
+	outStyle := termstyle.Detect(stdout)
+
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, "error: expected exactly one config file argument"))
+		fmt.Fprintln(stderr, errStyle.Error("error: expected exactly one config file argument"))
 		fs.Usage()
 		return 2
 	}
 
-	trimmedBackend := strings.ToLower(strings.TrimSpace(backendName))
-	switch trimmedBackend {
-	case "", "native", "vm":
-	default:
-		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("error: unsupported -backend %q (supported: native, vm)", backendName)))
-		fs.Usage()
-		return 2
-	}
-
-	backend, err := imgbuild.ResolveBackend(trimmedBackend)
+	backend, err := imgbuild.ResolveBackend(backendName)
 	if err != nil {
-		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("backend error: %v", err)))
+		if errors.Is(err, imgbuild.ErrUnsupportedBackend) {
+			fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("error: unsupported -backend %q (supported: native, vm)", backendName)))
+			fs.Usage()
+			return 2
+		}
+		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("backend error: %v", err)))
 		return 1
 	}
 
@@ -69,7 +69,7 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 		Vars:     vars,
 	})
 	if err != nil {
-		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("config error: %v", err)))
+		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("config error: %v", err)))
 		return 1
 	}
 
@@ -90,11 +90,11 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 		Stderr:      stderr,
 	})
 	if err != nil {
-		fmt.Fprintln(stderr, imgbuild.StyleError(stderr, fmt.Sprintf("build failed: %v", err)))
+		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("build failed: %v", err)))
 		return 1
 	}
 
-	fmt.Fprintln(stdout, imgbuild.StyleSuccess(stdout, fmt.Sprintf("Build complete: %s", res.OutputPath)))
+	fmt.Fprintln(stdout, outStyle.Success(fmt.Sprintf("Build complete: %s", res.OutputPath)))
 	if res.ChecksumPath != "" {
 		fmt.Fprintf(stdout, "Checksum file:  %s (%s)\n", res.ChecksumPath, res.Checksum)
 	}

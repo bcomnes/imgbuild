@@ -349,8 +349,9 @@ func TestRunLinuxPipelineDirectDeviceEndToEnd(t *testing.T) {
 
 	err := RunLinuxPipeline(context.Background(), cfg, LinuxPipelineOptions{
 		DirectDevice:   fakeDev,
-		HostArch:       "arm64",
-		ProcMountsPath: procMounts,
+		GrowApplied:    true,
+		hostArch:       "arm64",
+		procMountsPath: procMounts,
 		Runner:         mr,
 	})
 	if err != nil {
@@ -379,9 +380,9 @@ func (f *fakeBackend) Preflight(_ context.Context, _ *Config, _ BuildOptions) er
 	return f.preflightErr
 }
 
-func (f *fakeBackend) Customize(_ context.Context, _ *Config, imagePath string, _ BuildOptions) error {
+func (f *fakeBackend) Customize(_ context.Context, _ *Config, input CustomizeInput, _ BuildOptions) error {
 	f.called = true
-	f.gotImg = imagePath
+	f.gotImg = input.ImagePath
 	return nil
 }
 

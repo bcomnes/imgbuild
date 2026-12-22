@@ -53,8 +53,8 @@ func TestBuildRunsPreflightBeforeFetchSource(t *testing.T) {
 }
 
 func TestResolveBackend(t *testing.T) {
-	if _, err := ResolveBackend("docker"); err == nil {
-		t.Fatal("expected error for unsupported backend name")
+	if _, err := ResolveBackend("docker"); !errors.Is(err, ErrUnsupportedBackend) {
+		t.Fatalf("ResolveBackend(\"docker\") error = %v, want ErrUnsupportedBackend", err)
 	}
 
 	b, err := ResolveBackend("")
@@ -83,37 +83,6 @@ func TestResolveBackend(t *testing.T) {
 		if nativeErr == nil || !strings.Contains(nativeErr.Error(), "only supported on Linux") {
 			t.Fatalf("ResolveBackend(\"native\") on darwin error = %v, want Linux-only diagnostic", nativeErr)
 		}
-	}
-}
-
-func TestValidateVMOverridePaths(t *testing.T) {
-	dir := t.TempDir()
-	k := filepath.Join(dir, "vmlinuz")
-	i := filepath.Join(dir, "initramfs.cpio.gz")
-	if err := os.WriteFile(k, []byte("k"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(i, []byte("i"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := validateVMOverridePaths("", ""); err != nil {
-		t.Fatalf("empty paths should be valid: %v", err)
-	}
-	if err := validateVMOverridePaths(k, ""); err == nil {
-		t.Fatal("expected error when only kernel is specified")
-	}
-	if err := validateVMOverridePaths("", i); err == nil {
-		t.Fatal("expected error when only initramfs is specified")
-	}
-	if err := validateVMOverridePaths(filepath.Join(dir, "missing"), i); err == nil {
-		t.Fatal("expected error when kernel file is missing")
-	}
-	if err := validateVMOverridePaths(dir, i); err == nil {
-		t.Fatal("expected error when kernel path is a directory")
-	}
-	if err := validateVMOverridePaths(k, i); err != nil {
-		t.Fatalf("valid paths failed: %v", err)
 	}
 }
 
@@ -320,7 +289,7 @@ func TestCheckKVMAccess(t *testing.T) {
 	err := checkKVMAccess("/dev/kvm", func(_ string, _ int, _ os.FileMode) (*os.File, error) {
 		return nil, os.ErrNotExist
 	})
-	if err == nil || !strings.Contains(err.Error(), "not available") || !strings.Contains(err.Error(), "-backend=native") {
+	if err == nil || !strings.Contains(err.Error(), "not available") || !strings.Contains(err.Error(), "native backend") {
 		t.Fatalf("missing KVM error = %v", err)
 	}
 

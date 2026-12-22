@@ -29,7 +29,7 @@ func DefaultAlpineKeys() (map[string]*rsa.PublicKey, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read embedded Alpine key %s: %w", entry.Name(), err)
 		}
-		pub, err := parseRSAPublicKeyPEM(raw)
+		pub, err := ParseRSAPublicKeyPEM(raw)
 		if err != nil {
 			return nil, fmt.Errorf("parse embedded Alpine key %s: %w", entry.Name(), err)
 		}

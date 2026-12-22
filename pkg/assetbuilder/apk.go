@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
 // DefaultAlpineMirror is the base URL for Alpine Linux package repositories.
@@ -75,10 +77,10 @@ type FetchAPKIndexOptions struct {
 	// ForceRevalidate skips the fresh-TTL short-circuit and always performs a
 	// conditional upstream revalidation (If-None-Match / If-Modified-Since).
 	ForceRevalidate bool
-	// Now optionally overrides time.Now for unit testing.
-	Now func() time.Time
 	// Log optionally receives cache revalidation warnings.
 	Log io.Writer
+
+	nowFn func() time.Time
 }
 
 type apkIndexCacheMeta struct {
@@ -217,7 +219,7 @@ func FetchAPKIndexWithOptions(ctx context.Context, mirror, version, alpineArch s
 	if ttl <= 0 {
 		ttl = DefaultAPKIndexTTL
 	}
-	nowFn := opts.Now
+	nowFn := opts.nowFn
 	if nowFn == nil {
 		nowFn = time.Now
 	}
@@ -350,14 +352,12 @@ func fetchVerifiedRepoIndex(
 	}
 
 	if cachedPath != "" {
-		if err := os.MkdirAll(filepath.Dir(cachedPath), 0o755); err == nil {
-			if err := writeFileAtomic(cachedPath, data, 0o644); err == nil {
-				writeAPKIndexMeta(metaPath, apkIndexCacheMeta{
-					ETag:         resp.Header.Get("ETag"),
-					LastModified: resp.Header.Get("Last-Modified"),
-					FetchedAt:    now,
-				})
-			}
+		if err := fsutil.WriteFileAtomic(cachedPath, data, 0o644); err == nil {
+			writeAPKIndexMeta(metaPath, apkIndexCacheMeta{
+				ETag:         resp.Header.Get("ETag"),
+				LastModified: resp.Header.Get("Last-Modified"),
+				FetchedAt:    now,
+			})
 		}
 	}
 	return data, indexText, nil
@@ -381,38 +381,8 @@ func writeAPKIndexMeta(metaPath string, meta apkIndexCacheMeta) {
 		return
 	}
 	if b, err := json.Marshal(meta); err == nil {
-		_ = writeFileAtomic(metaPath, b, 0o644)
+		_ = fsutil.WriteFileAtomic(metaPath, b, 0o644)
 	}
-}
-
-func writeFileAtomic(dst string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".apk-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dst); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
 }
 
 // DownloadAPK downloads an .apk package, verifies its checksum against pkg.Checksum
@@ -440,9 +410,7 @@ func DownloadAPK(ctx context.Context, client *http.Client, mirror, version, alpi
 	}
 
 	if cached != "" {
-		if err := os.MkdirAll(filepath.Dir(cached), 0o755); err == nil {
-			_ = writeFileAtomic(cached, data, 0o644)
-		}
+		_ = fsutil.WriteFileAtomic(cached, data, 0o644)
 	}
 	return data, nil
 }
@@ -474,7 +442,7 @@ func ExtractAPK(apkBytes []byte, handler APKFileHandler) error {
 			return fmt.Errorf("read apk tar entry: %w", err)
 		}
 
-		clean := cleanCPIOName(hdr.Name)
+		clean := fsutil.CleanArchivePath(hdr.Name)
 		if clean == "" || strings.HasPrefix(clean, ".") {
 			continue
 		}

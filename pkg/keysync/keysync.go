@@ -1,4 +1,6 @@
-package assetbuilder
+// Package keysync synchronizes the embedded official Alpine Linux RSA release
+// signing keys and provenance.json stored under pkg/assetbuilder/keys/.
+package keysync
 
 import (
 	"archive/tar"
@@ -16,6 +18,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/bcomnes/imgbuild/pkg/assetbuilder"
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
 // AlpineKeysProvenance records the source Alpine release, package version, update timestamp,
@@ -43,19 +48,19 @@ type AlpineKeyProvenanceRef struct {
 // (verified against the currently trusted embedded static keys) and syncs the x86_64 and aarch64
 // .rsa.pub PEM files and provenance.json inside dstDir (defaulting to <RepoRoot>/pkg/assetbuilder/keys).
 // It reports whether any key file or provenance metadata changed.
-func SyncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string) (bool, error) {
+func SyncAlpineKeys(ctx context.Context, opts assetbuilder.BuildOptions, dstDir string) (bool, error) {
 	return syncAlpineKeys(ctx, opts, dstDir, false, time.Now)
 }
 
 // CheckAlpineKeys checks whether SyncAlpineKeys would add, update, or remove any static key
 // or provenance metadata in dstDir without modifying any files on disk.
-func CheckAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string) (bool, error) {
+func CheckAlpineKeys(ctx context.Context, opts assetbuilder.BuildOptions, dstDir string) (bool, error) {
 	return syncAlpineKeys(ctx, opts, dstDir, true, time.Now)
 }
 
-func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, checkOnly bool, nowFn func() time.Time) (bool, error) {
-	mirror := cmp.Or(opts.AlpineMirror, DefaultAlpineMirror)
-	version := cmp.Or(opts.AlpineVersion, DefaultAlpineVersion)
+func syncAlpineKeys(ctx context.Context, opts assetbuilder.BuildOptions, dstDir string, checkOnly bool, nowFn func() time.Time) (bool, error) {
+	mirror := cmp.Or(opts.AlpineMirror, assetbuilder.DefaultAlpineMirror)
+	version := cmp.Or(opts.AlpineVersion, assetbuilder.DefaultAlpineVersion)
 	if dstDir == "" {
 		if opts.RepoRoot == "" {
 			return false, fmt.Errorf("dstDir or RepoRoot must be set")
@@ -63,7 +68,7 @@ func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, check
 		dstDir = filepath.Join(opts.RepoRoot, "pkg", "assetbuilder", "keys")
 	}
 
-	idx, err := FetchAPKIndexWithOptions(ctx, mirror, version, "x86_64", []string{"main"}, FetchAPKIndexOptions{
+	idx, err := assetbuilder.FetchAPKIndexWithOptions(ctx, mirror, version, "x86_64", []string{"main"}, assetbuilder.FetchAPKIndexOptions{
 		HTTPClient:      opts.HTTPClient,
 		CacheDir:        opts.CacheDir,
 		Keys:            opts.APKIndexKeys,
@@ -80,15 +85,15 @@ func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, check
 		return false, fmt.Errorf("package \"alpine-keys\" not found in Alpine %s", version)
 	}
 
-	apkBytes, err := DownloadAPK(ctx, opts.HTTPClient, mirror, version, "x86_64", pkg, opts.CacheDir)
+	apkBytes, err := assetbuilder.DownloadAPK(ctx, opts.HTTPClient, mirror, version, "x86_64", pkg, opts.CacheDir)
 	if err != nil {
 		return false, err
 	}
 
 	regFiles := make(map[string][]byte)
 	wantedLinks := make(map[string]string) // base name -> target archive path
-	err = ExtractAPK(apkBytes, func(hdr *tar.Header, data []byte) error {
-		name := cleanCPIOName(hdr.Name)
+	err = assetbuilder.ExtractAPK(apkBytes, func(hdr *tar.Header, data []byte) error {
+		name := fsutil.CleanArchivePath(hdr.Name)
 		if !strings.HasSuffix(name, ".rsa.pub") {
 			return nil
 		}
@@ -104,9 +109,9 @@ func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, check
 			if isTargetArch {
 				var target string
 				if path.IsAbs(hdr.Linkname) {
-					target = cleanCPIOName(hdr.Linkname)
+					target = fsutil.CleanArchivePath(hdr.Linkname)
 				} else {
-					target = cleanCPIOName(path.Join(path.Dir(name), hdr.Linkname))
+					target = fsutil.CleanArchivePath(path.Join(path.Dir(name), hdr.Linkname))
 				}
 				wantedLinks[path.Base(name)] = target
 			}
@@ -124,7 +129,7 @@ func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, check
 			return false, fmt.Errorf("signing key %s points to missing target %s in %s", baseName, targetPath, pkg.Filename())
 		}
 		normalized := append(bytes.TrimSpace(data), '\n')
-		if _, parseErr := parseRSAPublicKeyPEM(normalized); parseErr != nil {
+		if _, parseErr := assetbuilder.ParseRSAPublicKeyPEM(normalized); parseErr != nil {
 			return false, fmt.Errorf("invalid Alpine public key %s: %w", baseName, parseErr)
 		}
 		keys[baseName] = normalized
@@ -158,7 +163,7 @@ func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, check
 		}
 		changed = true
 		if !checkOnly {
-			if err := writeFileAtomic(dst, pemBytes, 0o644); err != nil {
+			if err := fsutil.WriteFileAtomic(dst, pemBytes, 0o644); err != nil {
 				return false, fmt.Errorf("write %s: %w", dst, err)
 			}
 		}
@@ -209,7 +214,7 @@ func syncAlpineKeys(ctx context.Context, opts BuildOptions, dstDir string, check
 				return false, fmt.Errorf("marshal provenance.json: %w", err)
 			}
 			out = append(out, '\n')
-			if err := writeFileAtomic(provPath, out, 0o644); err != nil {
+			if err := fsutil.WriteFileAtomic(provPath, out, 0o644); err != nil {
 				return false, fmt.Errorf("write %s: %w", provPath, err)
 			}
 		}

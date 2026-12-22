@@ -17,9 +17,12 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
-func parseRSAPublicKeyPEM(pemBytes []byte) (*rsa.PublicKey, error) {
+// ParseRSAPublicKeyPEM parses a PEM-encoded PKIX RSA public key (such as an Alpine .rsa.pub file).
+func ParseRSAPublicKeyPEM(pemBytes []byte) (*rsa.PublicKey, error) {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
 		return nil, errors.New("invalid PEM block")
@@ -169,7 +172,7 @@ func readSignatureFromTar(tarBytes []byte) (name string, sig []byte, err error) 
 		if err != nil {
 			return "", nil, err
 		}
-		clean := cleanCPIOName(hdr.Name)
+		clean := fsutil.CleanArchivePath(hdr.Name)
 		if hdr.Typeflag != tar.TypeReg || strings.Contains(clean, "/") || !strings.HasPrefix(clean, ".SIGN.") {
 			return "", nil, fmt.Errorf("unexpected entry %q in signature stream", hdr.Name)
 		}
@@ -296,7 +299,7 @@ func readFileFromTar(tarBytes []byte, target string) ([]byte, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		if cleanCPIOName(hdr.Name) == target && hdr.Typeflag == tar.TypeReg {
+		if fsutil.CleanArchivePath(hdr.Name) == target && hdr.Typeflag == tar.TypeReg {
 			b, err := io.ReadAll(tr)
 			if err != nil {
 				return nil, false, err

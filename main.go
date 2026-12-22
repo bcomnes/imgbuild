@@ -1,5 +1,3 @@
-// Command imgbuild downloads, resizes, customizes, and packages flashable Linux disk images
-// natively on Linux or inside an ephemeral Linux microVM on Linux (KVM) and macOS (Virtualization.framework).
 package main
 
 import (

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bcomnes/imgbuild/pkg/arch"
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -56,13 +58,9 @@ type BuildOptions struct {
 func (o *BuildOptions) defaults() (mirror, version, alpineArch string, err error) {
 	mirror = cmp.Or(o.AlpineMirror, DefaultAlpineMirror)
 	version = cmp.Or(o.AlpineVersion, DefaultAlpineVersion)
-	switch o.Arch {
-	case "arm64":
-		alpineArch = "aarch64"
-	case "amd64":
-		alpineArch = "x86_64"
-	default:
-		return "", "", "", fmt.Errorf("unsupported target arch %q (expected arm64 or amd64)", o.Arch)
+	alpineArch, err = arch.GoToAlpine(o.Arch)
+	if err != nil {
+		return "", "", "", err
 	}
 	return mirror, version, alpineArch, nil
 }
@@ -85,17 +83,6 @@ func qemuPackagesForHostArch(goArch string) []string {
 		return []string{"qemu-x86_64", "qemu-arm"}
 	}
 	return []string{"qemu-aarch64", "qemu-arm"}
-}
-
-func qemuSystemBinaryForHostArch(goArch string) (string, error) {
-	switch goArch {
-	case "amd64":
-		return "qemu-system-x86_64", nil
-	case "arm64":
-		return "qemu-system-aarch64", nil
-	default:
-		return "", fmt.Errorf("unsupported target arch %q (expected arm64 or amd64)", goArch)
-	}
 }
 
 // BuildVMBundle builds vmlinuz and initramfs.cpio.gz in opts.OutputDir for opts.Arch
@@ -197,7 +184,7 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 		var hardLinks []pkgHardLink
 
 		err = ExtractAPK(apkData, func(hdr *tar.Header, data []byte) error {
-			name := cleanCPIOName(hdr.Name)
+			name := fsutil.CleanArchivePath(hdr.Name)
 			// Extract kernel separately; do not include /boot inside initramfs.
 			if name == "boot/vmlinuz-virt" && hdr.Typeflag == tar.TypeReg {
 				kernelBytes = append([]byte(nil), data...)
@@ -218,7 +205,7 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 			case tar.TypeSymlink:
 				cpio.AddSymlink(name, hdr.Linkname)
 			case tar.TypeLink:
-				hardLinks = append(hardLinks, pkgHardLink{name: name, target: cleanCPIOName(hdr.Linkname)})
+				hardLinks = append(hardLinks, pkgHardLink{name: name, target: fsutil.CleanArchivePath(hdr.Linkname)})
 			}
 			return nil
 		})
@@ -287,7 +274,7 @@ esac
 	}
 
 	kernelOut := filepath.Join(opts.OutputDir, "vmlinuz")
-	if err := writeFileAtomic(kernelOut, kernelBytes, 0o644); err != nil {
+	if err := fsutil.WriteFileAtomic(kernelOut, kernelBytes, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", kernelOut, err)
 	}
 
@@ -336,7 +323,7 @@ func BuildQemuBundle(ctx context.Context, opts BuildOptions) error {
 		wantFile := "usr/bin/" + pkgName
 		var binData []byte
 		err = ExtractAPK(apkData, func(hdr *tar.Header, data []byte) error {
-			if cleanCPIOName(hdr.Name) == wantFile && hdr.Typeflag == tar.TypeReg {
+			if fsutil.CleanArchivePath(hdr.Name) == wantFile && hdr.Typeflag == tar.TypeReg {
 				binData = append([]byte(nil), data...)
 			}
 			return nil
@@ -369,7 +356,7 @@ func BuildQemuSystemBundle(ctx context.Context, opts BuildOptions) error {
 	if opts.OutputDir == "" {
 		return fmt.Errorf("OutputDir must be set")
 	}
-	qemuBin, err := qemuSystemBinaryForHostArch(opts.Arch)
+	qemuBin, err := arch.QemuSystemBinary(opts.Arch)
 	if err != nil {
 		return err
 	}
@@ -439,7 +426,7 @@ func BuildQemuSystemBundle(ctx context.Context, opts BuildOptions) error {
 		var hardLinks []qemuHardLink
 
 		err = ExtractAPK(apkData, func(hdr *tar.Header, data []byte) error {
-			name := cleanCPIOName(hdr.Name)
+			name := fsutil.CleanArchivePath(hdr.Name)
 			if hdr.Typeflag == tar.TypeReg {
 				pkgFiles[name] = qemuPkgFile{mode: hdr.Mode & 0o777, data: data}
 			}
@@ -479,7 +466,7 @@ func BuildQemuSystemBundle(ctx context.Context, opts BuildOptions) error {
 					Linkname: linkname,
 				}, nil)
 			case tar.TypeLink:
-				hardLinks = append(hardLinks, qemuHardLink{name: name, target: cleanCPIOName(hdr.Linkname)})
+				hardLinks = append(hardLinks, qemuHardLink{name: name, target: fsutil.CleanArchivePath(hdr.Linkname)})
 			}
 			return nil
 		})
@@ -745,7 +732,7 @@ func writeGZFile(dst string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(dst, compressed, 0o644)
+	return fsutil.WriteFileAtomic(dst, compressed, 0o644)
 }
 
 func logf(w io.Writer, format string, args ...any) {

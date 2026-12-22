@@ -18,7 +18,7 @@ import (
 )
 
 func TestLinuxBackendPreflightRejectsVMFlags(t *testing.T) {
-	b := &LinuxBackend{SkipRootCheck: true}
+	b := &LinuxBackend{skipRootCheck: true}
 	cfg := &Config{
 		Image: ImageConfig{
 			Path:       "out.img",
@@ -28,8 +28,8 @@ func TestLinuxBackendPreflightRejectsVMFlags(t *testing.T) {
 	err := b.Preflight(context.Background(), cfg, BuildOptions{
 		VMKernel: "/tmp/vmlinuz",
 	})
-	if err == nil || !strings.Contains(err.Error(), "cannot be used with -backend=native") {
-		t.Fatalf("Preflight error = %v, want rejection of VM flags", err)
+	if err == nil || !strings.Contains(err.Error(), "cannot be used with the native Linux backend") {
+		t.Fatalf("Preflight error = %v, want rejection of VM overrides", err)
 	}
 }
 
@@ -154,7 +154,7 @@ func TestLinuxVMBackendCustomizeStatusAndCleanup(t *testing.T) {
 			b := &LinuxVMBackend{
 				KernelPath:     fakeKernel,
 				InitramfsPath:  fakeInitrd,
-				KVMPath:        fakeKVM,
+				kvmPath:        fakeKVM,
 				runnerOverride: fakeRunner,
 				supervisor: mockSupervisor{
 					runFn: func(_ context.Context, _ string, args []string, _ io.Writer) error {
@@ -176,7 +176,7 @@ func TestLinuxVMBackendCustomizeStatusAndCleanup(t *testing.T) {
 				},
 			}
 
-			err := b.Customize(context.Background(), cfg, fakeImg, BuildOptions{
+			err := b.Customize(context.Background(), cfg, CustomizeInput{ImagePath: fakeImg}, BuildOptions{
 				CacheDir: t.TempDir(),
 				Stdout:   &bytes.Buffer{},
 				Stderr:   &bytes.Buffer{},

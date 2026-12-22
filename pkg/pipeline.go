@@ -6,10 +6,12 @@ import (
 	"io"
 	"os"
 	"runtime"
+
+	"github.com/bcomnes/imgbuild/pkg/termstyle"
 )
 
 // LinuxPipelineOptions configures the shared Linux customization pipeline used by
-// both the native Linux backend (with loopback devices) and the macOS microVM guest
+// both the native Linux backend (with loopback devices) and the microVM guest
 // (operating directly on /dev/vda).
 type LinuxPipelineOptions struct {
 	// ImagePath is the raw image file path on Linux native mode (empty when using DirectDevice).
@@ -19,16 +21,15 @@ type LinuxPipelineOptions struct {
 	DirectDevice string
 	// SourceArchivePath is the rootfs archive path used when cfg.Image.Method == "new".
 	SourceArchivePath string
-	// HostArch overrides runtime.GOARCH for testing.
-	HostArch string
-	// BinfmtDir overrides /proc/sys/fs/binfmt_misc for testing.
-	BinfmtDir string
-	// ProcMountsPath overrides /proc/mounts for testing.
-	ProcMountsPath string
+	// GrowApplied reports whether the host grew the raw image before booting the microVM
+	// so DirectDevice mode knows to expand the configured partition and filesystem.
+	GrowApplied bool
 	// CacheDir is the root cache directory used for materializing embedded QEMU binaries.
 	CacheDir string
 	// NoQemu disables cross-arch emulation setup.
 	NoQemu bool
+	// Color optionally overrides automatic ANSI color detection for step logs.
+	Color *bool
 	// EmulationProvider optionally provides embedded static QEMU binaries.
 	EmulationProvider EmulationProvider
 	// Runner executes external OS commands.
@@ -37,6 +38,10 @@ type LinuxPipelineOptions struct {
 	Stdout io.Writer
 	// Stderr receives provisioner stderr output.
 	Stderr io.Writer
+
+	hostArch       string
+	binfmtDir      string
+	procMountsPath string
 }
 
 // RunLinuxPipeline executes the ordered resize, block-device attach, mount, chroot,
@@ -46,7 +51,7 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 	if runner == nil {
 		runner = OSCommandRunner{}
 	}
-	hostArch := opts.HostArch
+	hostArch := opts.hostArch
 	if hostArch == "" {
 		hostArch = runtime.GOARCH
 	}
@@ -109,7 +114,7 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 				return nil
 			},
 		})
-	} else if expandIndex > 0 && opts.DirectDevice != "" {
+	} else if expandIndex > 0 && opts.DirectDevice != "" && opts.GrowApplied {
 		steps = append(steps, Step{
 			Name: "Expand partition on block device",
 			Run: func(ctx context.Context) error {
@@ -227,7 +232,7 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 			return MountChroot(ctx, runner, rootDir, cfg.Chroot.Mounts, opts.Stdout)
 		},
 		Cleanup: func() error {
-			return UnmountChroot(context.Background(), runner, rootDir, cfg.Chroot.Mounts, opts.ProcMountsPath, opts.Stdout)
+			return UnmountChroot(context.Background(), runner, rootDir, cfg.Chroot.Mounts, opts.procMountsPath, opts.Stdout)
 		},
 	})
 
@@ -258,7 +263,7 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 		Name: "Configure architecture emulation",
 		Run: func(ctx context.Context) error {
 			var err error
-			emulCleanup, err = SetupEmulation(ctx, qemuCfg, rootDir, hostArch, opts.BinfmtDir, opts.CacheDir, opts.EmulationProvider, opts.Stdout)
+			emulCleanup, err = SetupEmulation(ctx, qemuCfg, rootDir, hostArch, opts.binfmtDir, opts.CacheDir, opts.EmulationProvider, opts.Stdout)
 			return err
 		},
 		Cleanup: func() error {
@@ -279,7 +284,11 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 		})
 	}
 
-	return RunSteps(ctx, opts.Stdout, steps)
+	style := termstyle.Detect(opts.Stdout)
+	if opts.Color != nil {
+		style = termstyle.New(*opts.Color)
+	}
+	return runSteps(ctx, opts.Stdout, style, steps)
 }
 
 func firstPartitionIndex(partitions []Partition) int {

@@ -13,10 +13,10 @@ import (
 
 // LinuxBackend customizes disk images natively on Linux using losetup, mount, and chroot.
 type LinuxBackend struct {
-	// SkipRootCheck disables the root privilege check (used in unit tests).
-	SkipRootCheck bool
 	// EmulationProvider optionally supplies embedded static QEMU binaries.
 	EmulationProvider EmulationProvider
+
+	skipRootCheck bool
 }
 
 func defaultBackend() Backend {
@@ -44,14 +44,14 @@ func defaultLinuxEmulationProvider(targetArch, cacheDir string) (string, error) 
 	return qemuassets.Materialize(targetArch, cacheDir, gz)
 }
 
-// Preflight validates root privileges, VM-flag compatibility, and required host tools
+// Preflight validates root privileges, VM-override compatibility, and required host tools
 // before downloading or modifying any disk image.
 func (b *LinuxBackend) Preflight(_ context.Context, cfg *Config, opts BuildOptions) error {
 	if opts.VMKernel != "" || opts.VMInitramfs != "" {
-		return errors.New("-vm-kernel and -vm-initramfs cannot be used with -backend=native")
+		return errors.New("VM kernel and initramfs overrides cannot be used with the native Linux backend")
 	}
-	if !b.SkipRootCheck && os.Geteuid() != 0 {
-		return errors.New("native Linux image customization requires root privileges (re-run with sudo or use -backend=vm)")
+	if !b.skipRootCheck && os.Geteuid() != 0 {
+		return errors.New("native Linux image customization requires root privileges (run as root or use the vm backend)")
 	}
 	runner := opts.Runner
 	if runner == nil {
@@ -60,8 +60,8 @@ func (b *LinuxBackend) Preflight(_ context.Context, cfg *Config, opts BuildOptio
 	return checkLinuxHostTools(runner, cfg)
 }
 
-// Customize executes the Linux customization pipeline natively on imagePath.
-func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, imagePath string, opts BuildOptions) error {
+// Customize executes the Linux customization pipeline natively on input.ImagePath.
+func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, input CustomizeInput, opts BuildOptions) error {
 	if err := b.Preflight(ctx, cfg, opts); err != nil {
 		return err
 	}
@@ -82,8 +82,8 @@ func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, imagePath str
 	}
 
 	return RunLinuxPipeline(ctx, cfg, LinuxPipelineOptions{
-		ImagePath:         imagePath,
-		SourceArchivePath: opts.SourceArchivePath,
+		ImagePath:         input.ImagePath,
+		SourceArchivePath: input.SourceArchivePath,
 		CacheDir:          cacheDir,
 		NoQemu:            opts.NoQemu,
 		EmulationProvider: provider,

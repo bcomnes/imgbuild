@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"slices"
+
+	"github.com/bcomnes/imgbuild/pkg/termstyle"
 )
 
 // Step represents a single build stage with an optional LIFO cleanup handler.
@@ -22,6 +24,10 @@ type Step struct {
 // RunSteps executes steps in order and always runs registered cleanups in reverse
 // (LIFO) order, regardless of whether all steps succeeded, failed, or were cancelled.
 func RunSteps(ctx context.Context, log io.Writer, steps []Step) error {
+	return runSteps(ctx, log, termstyle.Detect(log), steps)
+}
+
+func runSteps(ctx context.Context, log io.Writer, style termstyle.Styler, steps []Step) error {
 	var cleanups []Step
 	var runErr error
 
@@ -30,7 +36,7 @@ func RunSteps(ctx context.Context, log io.Writer, steps []Step) error {
 			runErr = ctx.Err()
 			break
 		}
-		logf(log, "%s\n", StyleStep(log, "==> "+step.Name))
+		logf(log, "%s\n", style.Step("==> "+step.Name))
 		if step.Cleanup != nil {
 			// Register cleanup before Run so partially-completed steps can still unwind.
 			cleanups = append(cleanups, step)
@@ -43,9 +49,9 @@ func RunSteps(ctx context.Context, log io.Writer, steps []Step) error {
 
 	var cleanupErrs []error
 	for _, step := range slices.Backward(cleanups) {
-		logf(log, "%s\n", StyleCleanup(log, "==> Cleanup: "+step.Name))
+		logf(log, "%s\n", style.Cleanup("==> Cleanup: "+step.Name))
 		if err := step.Cleanup(); err != nil {
-			logf(log, "%s\n", StyleWarn(log, fmt.Sprintf("warning: cleanup %q failed: %v", step.Name, err)))
+			logf(log, "%s\n", style.Warn(fmt.Sprintf("warning: cleanup %q failed: %v", step.Name, err)))
 			cleanupErrs = append(cleanupErrs, fmt.Errorf("cleanup %q: %w", step.Name, err))
 		}
 	}

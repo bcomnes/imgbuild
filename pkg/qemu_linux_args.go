@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/bcomnes/imgbuild/pkg/vmassets"
@@ -120,13 +121,17 @@ func checkKVMAccess(path string, openFn func(name string, flag int, perm os.File
 	f, err := openFn(path, os.O_RDWR, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENODEV) || errors.Is(err, syscall.ENOENT) {
-			return fmt.Errorf("KVM device %s is not available (%w); ensure hardware virtualization is enabled and the kvm kernel module is loaded, or use -backend=native", path, err)
+			return fmt.Errorf("KVM device %s is not available (%w); ensure hardware virtualization is enabled and the kvm kernel module is loaded, or use the native backend", path, err)
 		}
 		if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
-			return fmt.Errorf("permission denied opening %s (%w); add your user to the kvm group or grant read/write access to %s, or use -backend=native", path, err, path)
+			return fmt.Errorf("permission denied opening %s (%w); add your user to the kvm group or grant read/write access to %s, or use the native backend", path, err, path)
 		}
 		return fmt.Errorf("cannot access KVM device %s: %w", path, err)
 	}
 	_ = f.Close()
 	return nil
+}
+
+func formatQemuOptValue(v string) string {
+	return strings.ReplaceAll(v, ",", ",,")
 }

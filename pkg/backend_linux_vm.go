@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bcomnes/imgbuild/pkg/vmassets"
+	"github.com/bcomnes/imgbuild/pkg/vmbundle"
 )
 
 // vmProcessSupervisor runs the Linux QEMU hypervisor process with clean cancellation
@@ -39,9 +40,8 @@ type LinuxVMBackend struct {
 	KernelPath string
 	// InitramfsPath optionally overrides the embedded/cached Linux initramfs path.
 	InitramfsPath string
-	// KVMPath optionally overrides "/dev/kvm" (used in tests).
-	KVMPath string
 
+	kvmPath        string
 	supervisor     vmProcessSupervisor
 	runnerOverride *vmassets.QemuSystemBundle
 	openKVM        func(name string, flag int, perm os.FileMode) (*os.File, error)
@@ -53,16 +53,16 @@ func (b *LinuxVMBackend) Preflight(_ context.Context, _ *Config, opts BuildOptio
 	if err := validateVMArch(runtime.GOARCH); err != nil {
 		return err
 	}
-	if err := validateVMOverridePaths(cmp.Or(opts.VMKernel, b.KernelPath), cmp.Or(opts.VMInitramfs, b.InitramfsPath)); err != nil {
+	if err := vmbundle.ValidateOverridePaths(cmp.Or(opts.VMKernel, b.KernelPath), cmp.Or(opts.VMInitramfs, b.InitramfsPath)); err != nil {
 		return err
 	}
-	return checkKVMAccess(b.KVMPath, b.openKVM)
+	return checkKVMAccess(b.kvmPath, b.openKVM)
 }
 
-// Customize boots an ephemeral KVM-backed Linux microVM with imagePath attached as /dev/vda,
+// Customize boots an ephemeral KVM-backed Linux microVM with input.ImagePath attached as /dev/vda,
 // shares staged provisioning files over virtio-9p, streams live console output,
 // and waits for clean guest shutdown and a successful GuestStatus.
-func (b *LinuxVMBackend) Customize(ctx context.Context, cfg *Config, imagePath string, opts BuildOptions) error {
+func (b *LinuxVMBackend) Customize(ctx context.Context, cfg *Config, input CustomizeInput, opts BuildOptions) error {
 	if err := b.Preflight(ctx, cfg, opts); err != nil {
 		return err
 	}
@@ -72,7 +72,7 @@ func (b *LinuxVMBackend) Customize(ctx context.Context, cfg *Config, imagePath s
 		return err
 	}
 
-	kernelPath, initramfsPath, err := resolveVMAssets(
+	kernelPath, initramfsPath, err := vmbundle.ResolveVMAssets(
 		ctx,
 		cacheDir,
 		runtime.GOARCH,
@@ -87,13 +87,13 @@ func (b *LinuxVMBackend) Customize(ctx context.Context, cfg *Config, imagePath s
 
 	qemuRunner := b.runnerOverride
 	if qemuRunner == nil {
-		qemuRunner, err = resolveQemuSystemRunner(ctx, cacheDir, runtime.GOARCH, opts.HTTPClient, opts.Stdout)
+		qemuRunner, err = vmbundle.ResolveQemuSystemRunner(ctx, cacheDir, runtime.GOARCH, opts.HTTPClient, opts.Stdout)
 		if err != nil {
 			return err
 		}
 	}
 
-	sess, err := prepareVMSession(cfg, imagePath, opts)
+	sess, err := prepareVMSession(cfg, input, opts)
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,7 @@ func (b *LinuxVMBackend) Customize(ctx context.Context, cfg *Config, imagePath s
 		MemoryBytes:   b.MemoryBytes,
 		KernelPath:    kernelPath,
 		InitramfsPath: initramfsPath,
-		ImagePath:     imagePath,
+		ImagePath:     input.ImagePath,
 		StageDir:      sess.StageDir,
 		SourceDir:     sess.SourceDir,
 		Runner:        qemuRunner,
@@ -119,7 +119,7 @@ func (b *LinuxVMBackend) Customize(ctx context.Context, cfg *Config, imagePath s
 		sup = linuxProcessSupervisor{gracePeriod: 5 * time.Second}
 	}
 
-	logf(opts.Stdout, "Booting ephemeral Linux KVM microVM (%s) for %s\n", runtime.GOARCH, imagePath)
+	logf(opts.Stdout, "Booting ephemeral Linux KVM microVM (%s) for %s\n", runtime.GOARCH, input.ImagePath)
 	if err := sup.Run(ctx, exe, args, opts.Stdout); err != nil {
 		return err
 	}

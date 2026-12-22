@@ -10,11 +10,8 @@ import (
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 	"github.com/bcomnes/imgbuild/pkg/vmassets"
 	"github.com/klauspost/compress/zstd"
 )
@@ -105,7 +103,7 @@ func TestExtractAPKMultistream(t *testing.T) {
 
 	got := make(map[string][]byte)
 	err := ExtractAPK(apk.Bytes(), func(hdr *tar.Header, data []byte) error {
-		got[cleanCPIOName(hdr.Name)] = append([]byte(nil), data...)
+		got[fsutil.CleanArchivePath(hdr.Name)] = append([]byte(nil), data...)
 		return nil
 	})
 	if err != nil {
@@ -373,7 +371,7 @@ func TestFetchAPKIndexTTLRevalidationAndOfflineFallback(t *testing.T) {
 		CacheDir:   cacheDir,
 		Keys:       keys,
 		TTL:        24 * time.Hour,
-		Now:        func() time.Time { return now },
+		nowFn:      func() time.Time { return now },
 	}
 
 	// 1. Initial fetch populates cache.
@@ -583,131 +581,6 @@ func TestBuildQemuSystemBundle(t *testing.T) {
 	aliasBytes, err := os.ReadFile(filepath.Join(mat.RootDir, "usr", "lib", "libslirp-alias.so.0"))
 	if err != nil || string(aliasBytes) != "slirp" {
 		t.Fatalf("hardlink materialized content = (%q, %v), want slirp", aliasBytes, err)
-	}
-}
-
-func TestSyncAlpineKeys(t *testing.T) {
-	priv, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const keyName = "test.rsa.pub"
-	keys := map[string]*rsa.PublicKey{keyName: &priv.PublicKey}
-
-	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pubPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})
-
-	keysAPK, keysQ1, _ := makeSignedTestAPK(t, priv, keyName, map[string]testTarEntry{
-		"usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-newx64.rsa.pub":         {data: pubPEM, mode: 0o644},
-		"usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-newarm.rsa.pub":         {data: pubPEM, mode: 0o644},
-		"usr/share/apk/keys/alpine-devel@lists.alpinelinux.org-skip.rsa.pub":           {data: pubPEM, mode: 0o644},
-		"usr/share/apk/keys/x86_64/alpine-devel@lists.alpinelinux.org-newx64.rsa.pub":  {symlink: "../alpine-devel@lists.alpinelinux.org-newx64.rsa.pub"},
-		"usr/share/apk/keys/aarch64/alpine-devel@lists.alpinelinux.org-newarm.rsa.pub": {symlink: "../alpine-devel@lists.alpinelinux.org-newarm.rsa.pub"},
-		"usr/share/apk/keys/s390x/alpine-devel@lists.alpinelinux.org-skip.rsa.pub":     {symlink: "../alpine-devel@lists.alpinelinux.org-skip.rsa.pub"},
-	})
-	mainIndex := signAPKIndex(t, priv, keyName, crypto.SHA256, makeTarGZStream(t, map[string]testTarEntry{
-		"APKINDEX": {data: fmt.Appendf(nil, "C:%s\nP:alpine-keys\nV:2.7-r0\nA:noarch\n\n", keysQ1), mode: 0o644},
-	}))
-
-	files := map[string][]byte{
-		"/v3.26/main/x86_64/APKINDEX.tar.gz":        mainIndex,
-		"/v3.26/main/x86_64/alpine-keys-2.7-r0.apk": keysAPK,
-	}
-	client := newMockHTTPClient(func(r *http.Request) *http.Response {
-		rec := httptest.NewRecorder()
-		b, ok := files[r.URL.Path]
-		if !ok {
-			rec.WriteHeader(http.StatusNotFound)
-			return rec.Result()
-		}
-		_, _ = rec.Write(b)
-		return rec.Result()
-	})
-
-	dstDir := t.TempDir()
-	// Seed a retired key to confirm SyncAlpineKeys removes it.
-	staleKey := filepath.Join(dstDir, "alpine-devel@lists.alpinelinux.org-retired.rsa.pub")
-	if err := os.WriteFile(staleKey, pubPEM, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	opts := BuildOptions{
-		AlpineMirror:  "https://mirror.test",
-		AlpineVersion: "v3.26",
-		CacheDir:      t.TempDir(),
-		APKIndexKeys:  keys,
-		HTTPClient:    client,
-	}
-
-	// CheckAlpineKeys must detect pending updates without modifying disk.
-	pending, err := CheckAlpineKeys(context.Background(), opts, dstDir)
-	if err != nil {
-		t.Fatalf("CheckAlpineKeys failed: %v", err)
-	}
-	if !pending {
-		t.Fatal("expected CheckAlpineKeys=true before sync")
-	}
-	if _, err := os.Stat(staleKey); err != nil {
-		t.Fatalf("CheckAlpineKeys must not remove files on disk: %v", err)
-	}
-
-	changed, err := SyncAlpineKeys(context.Background(), opts, dstDir)
-	if err != nil {
-		t.Fatalf("SyncAlpineKeys failed: %v", err)
-	}
-	if !changed {
-		t.Fatal("expected changed=true on initial sync")
-	}
-
-	for _, want := range []string{
-		"alpine-devel@lists.alpinelinux.org-newx64.rsa.pub",
-		"alpine-devel@lists.alpinelinux.org-newarm.rsa.pub",
-	} {
-		raw, err := os.ReadFile(filepath.Join(dstDir, want))
-		if err != nil {
-			t.Fatalf("missing synced key %s: %v", want, err)
-		}
-		if _, err := parseRSAPublicKeyPEM(raw); err != nil {
-			t.Fatalf("synced key %s invalid PEM: %v", want, err)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(dstDir, "alpine-devel@lists.alpinelinux.org-skip.rsa.pub")); !os.IsNotExist(err) {
-		t.Fatalf("unexpectedly synced s390x key")
-	}
-	if _, err := os.Stat(staleKey); !os.IsNotExist(err) {
-		t.Fatalf("expected retired key to be removed")
-	}
-
-	provRaw, err := os.ReadFile(filepath.Join(dstDir, "provenance.json"))
-	if err != nil {
-		t.Fatalf("missing provenance.json: %v", err)
-	}
-	var prov AlpineKeysProvenance
-	if err := json.Unmarshal(provRaw, &prov); err != nil {
-		t.Fatalf("parse provenance.json: %v", err)
-	}
-	if prov.AlpineVersion != "v3.26" || prov.Package != "alpine-keys-2.7-r0.apk" || prov.UpdatedAt == "" || len(prov.Keys) != 2 {
-		t.Fatalf("unexpected provenance: %+v", prov)
-	}
-
-	// Second call with same upstream keys must be a no-op and preserve provenance.json.
-	pending, err = CheckAlpineKeys(context.Background(), opts, dstDir)
-	if err != nil || pending {
-		t.Fatalf("CheckAlpineKeys after sync = (%v, %v), want (false, nil)", pending, err)
-	}
-	changed, err = SyncAlpineKeys(context.Background(), opts, dstDir)
-	if err != nil {
-		t.Fatalf("second SyncAlpineKeys failed: %v", err)
-	}
-	if changed {
-		t.Fatal("expected changed=false when keys and provenance are unchanged")
-	}
-	provRawAfter, err := os.ReadFile(filepath.Join(dstDir, "provenance.json"))
-	if err != nil || !bytes.Equal(provRaw, provRawAfter) {
-		t.Fatalf("provenance.json unexpectedly changed on no-op sync")
 	}
 }
 

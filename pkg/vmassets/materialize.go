@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/bcomnes/imgbuild/pkg/arch"
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -49,7 +51,7 @@ func Materialize(cacheDir string, kernelBytes, initramfsBytes []byte) (*Bundle, 
 
 func materializeForArch(cacheDir, goArch string, kernelBytes, initramfsBytes []byte) (*Bundle, error) {
 	if len(kernelBytes) == 0 || len(initramfsBytes) == 0 {
-		return nil, errors.New("embedded VM assets are empty; build with 'go generate -tags embedassets ./... && go build -tags embedassets .' or pass -vm-kernel and -vm-initramfs")
+		return nil, errors.New("embedded VM assets are empty; build with embedassets or provide explicit VM kernel and initramfs paths")
 	}
 	if cacheDir == "" {
 		return nil, errors.New("cacheDir must not be empty")
@@ -114,16 +116,13 @@ func MaterializeQemuSystem(cacheDir, goArch string, tarZstBytes []byte) (*QemuSy
 		return nil, errors.New("cacheDir must not be empty")
 	}
 
-	var alpineArch, qemuBin string
-	switch goArch {
-	case "amd64":
-		alpineArch = "x86_64"
-		qemuBin = "qemu-system-x86_64"
-	case "arm64":
-		alpineArch = "aarch64"
-		qemuBin = "qemu-system-aarch64"
-	default:
-		return nil, fmt.Errorf("unsupported Linux VM architecture %q", goArch)
+	alpineArch, err := arch.GoToAlpine(goArch)
+	if err != nil {
+		return nil, err
+	}
+	qemuBin, err := arch.QemuSystemBinary(goArch)
+	if err != nil {
+		return nil, err
 	}
 
 	sum := sha256.Sum256(tarZstBytes)
@@ -292,32 +291,5 @@ func ensureFile(dst string, data []byte, mode os.FileMode) error {
 	if info, err := os.Stat(dst); err == nil && info.Size() == int64(len(data)) {
 		return nil
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".asset-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dst); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return fsutil.WriteFileAtomic(dst, data, mode)
 }

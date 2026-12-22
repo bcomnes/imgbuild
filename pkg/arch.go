@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
 // BinfmtEntry represents a parsed kernel /proc/sys/fs/binfmt_misc entry.
@@ -319,7 +321,7 @@ func copyQemuIntoRoot(rootDir, srcPath, dstRelPath string, log io.Writer) (func(
 		return nil, fmt.Errorf("create qemu destination dir: %w", err)
 	}
 	logf(log, "Copying QEMU binary %s -> %s\n", srcPath, dstPath)
-	if err := copyFile(srcPath, dstPath, 0o755); err != nil {
+	if err := fsutil.CopyFile(srcPath, dstPath, 0o755); err != nil {
 		return nil, fmt.Errorf("copy qemu binary: %w", err)
 	}
 	cleanup := func() error {

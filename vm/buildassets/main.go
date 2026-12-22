@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/bcomnes/imgbuild/pkg/assetbuilder"
+	"github.com/bcomnes/imgbuild/pkg/keysync"
 )
 
 func main() {
@@ -56,7 +57,7 @@ func main() {
 	case "sync-keys":
 		var changed bool
 		if *checkOnly {
-			changed, err = assetbuilder.CheckAlpineKeys(ctx, opts, *outDir)
+			changed, err = keysync.CheckAlpineKeys(ctx, opts, *outDir)
 			if err == nil {
 				if changed {
 					fmt.Println("Static Alpine signing keys or provenance have updates available")
@@ -65,7 +66,7 @@ func main() {
 				fmt.Println("Static Alpine signing keys are up to date")
 			}
 		} else {
-			changed, err = assetbuilder.SyncAlpineKeys(ctx, opts, *outDir)
+			changed, err = keysync.SyncAlpineKeys(ctx, opts, *outDir)
 			if err == nil {
 				if changed {
 					fmt.Println("Updated static Alpine signing keys and provenance")
