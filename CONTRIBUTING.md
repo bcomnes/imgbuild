@@ -15,6 +15,13 @@
 - Questions are welcome! However, unless there is an official support contract in place, support is not guaranteed.
 - Contributors reserve the right to walk away from the project at any time, with or without notice.
 
+## Publishing releases
+
+Both `make publish` and the [release workflow](.github/workflows/release.yml) use the `goversion` tool pinned in `go.mod`.
+The pre-publish hook builds the archives and checksums into `dist/`; `goversion` uploads them to a GitHub Release draft and publishes it only after every upload succeeds.
+This is the default flow, including when GitHub release immutability is enabled.
+If an upload fails and leaves a draft, retry `make publish` from the same release commit without bumping the version again.
+
 ## Publishing the JSON Schema
 
 The [release workflow](.github/workflows/release.yml) uses `goversion publish -major-branch` to advance the moving `vN` ref when it publishes a release, including prereleases.
