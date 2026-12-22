@@ -34,6 +34,8 @@ type BuildOptions struct {
 	Backend Backend
 	// Stdout receives live output from provisioning scripts and status logs. Nil discards output.
 	Stdout io.Writer
+	// StepReporter optionally receives customization stage and cleanup events.
+	StepReporter StepReporter
 	// Stderr receives warnings and error output. Nil discards output.
 	Stderr io.Writer
 }
@@ -83,6 +85,8 @@ type GuestOptions struct {
 	Runner CommandRunner
 	// Stdout receives live logs and provisioning output.
 	Stdout io.Writer
+	// StepReporter optionally receives customization stage and cleanup events.
+	StepReporter StepReporter
 	// Stderr receives errors and warnings.
 	Stderr io.Writer
 }

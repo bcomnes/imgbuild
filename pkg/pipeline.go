@@ -6,8 +6,6 @@ import (
 	"io"
 	"os"
 	"runtime"
-
-	"github.com/bcomnes/imgbuild/pkg/termstyle"
 )
 
 // LinuxPipelineOptions configures the shared Linux customization pipeline used by
@@ -25,8 +23,8 @@ type LinuxPipelineOptions struct {
 	CacheDir string
 	// NoQemu disables cross-arch emulation setup.
 	NoQemu bool
-	// Color optionally overrides automatic ANSI color detection for step logs.
-	Color *bool
+	// StepReporter optionally receives customization stage and cleanup events.
+	StepReporter StepReporter
 	// EmulationProvider optionally provides embedded static QEMU binaries.
 	EmulationProvider EmulationProvider
 	// Runner executes external OS commands.
@@ -281,11 +279,7 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 		})
 	}
 
-	style := termstyle.Detect(opts.Stdout)
-	if opts.Color != nil {
-		style = termstyle.New(*opts.Color)
-	}
-	return runSteps(ctx, opts.Stdout, style, steps)
+	return RunSteps(ctx, opts.StepReporter, steps)
 }
 
 func firstPartitionIndex(partitions []Partition) int {

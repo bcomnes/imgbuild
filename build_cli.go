@@ -88,6 +88,7 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 		VMInitramfs:      vmInitramfs,
 		Backend:          backend,
 		Stdout:           stdout,
+		StepReporter:     stepReporter(stdout, outStyle),
 		DownloadProgress: cliprogress.Reporter(stdout),
 		Stderr:           stderr,
 	})

@@ -31,8 +31,6 @@ type GuestJob struct {
 	GrowApplied bool `json:"grow_applied,omitempty"`
 	// Term forwards the host TERM value into the microVM guest environment.
 	Term string `json:"term,omitempty"`
-	// Color controls whether the guest emits ANSI color output on the serial console.
-	Color *bool `json:"color,omitempty"`
 	// StatusFile is the filename inside the shared directory where RunGuest writes GuestStatus.
 	StatusFile string `json:"status_file"`
 }
@@ -53,10 +51,10 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourc
 	if len(sourceArchiveName) > 0 {
 		srcName = sourceArchiveName[0]
 	}
-	return stageGuestJob(cfg, stageDir, noQemu, growApplied, srcName, nil)
+	return stageGuestJob(cfg, stageDir, noQemu, growApplied, srcName)
 }
 
-func stageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourceArchiveName string, color *bool) (string, error) {
+func stageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourceArchiveName string) (string, error) {
 	if cfg == nil {
 		return "", errors.New("config is nil")
 	}
@@ -105,7 +103,6 @@ func stageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourc
 		NoQemu:        noQemu,
 		GrowApplied:   growApplied,
 		Term:          os.Getenv("TERM"),
-		Color:         color,
 		StatusFile:    "status.json",
 	}
 
@@ -169,7 +166,7 @@ func RunGuest(ctx context.Context, jobPath string, opts GuestOptions) error {
 		DirectDevice:   device,
 		GrowApplied:    job.GrowApplied,
 		NoQemu:         job.NoQemu,
-		Color:          job.Color,
+		StepReporter:   opts.StepReporter,
 		Runner:         opts.Runner,
 		Stdout:         opts.Stdout,
 		Stderr:         opts.Stderr,

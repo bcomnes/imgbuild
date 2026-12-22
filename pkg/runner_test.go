@@ -1,16 +1,15 @@
 package imgbuild
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"reflect"
+	"slices"
 	"testing"
 )
 
 func TestRunStepsLIFOCleanupOnFailure(t *testing.T) {
 	var order []string
-	var logs bytes.Buffer
+	var events []StepEvent
 
 	steps := []Step{
 		{
@@ -48,19 +47,28 @@ func TestRunStepsLIFOCleanupOnFailure(t *testing.T) {
 		},
 	}
 
-	err := RunSteps(context.Background(), &logs, steps)
+	err := RunSteps(context.Background(), func(event StepEvent) { events = append(events, event) }, steps)
 	if err == nil {
 		t.Fatal("expected error from step2")
 	}
 
+	wantEvents := []StepEvent{{Name: "step1", Phase: StepStarted}, {Name: "step2", Phase: StepStarted}, {Name: "step2", Phase: StepCleanupStarted}, {Name: "step1", Phase: StepCleanupStarted}}
+	if !slices.EqualFunc(events, wantEvents, func(got, want StepEvent) bool {
+		return got.Name == want.Name && got.Phase == want.Phase && errors.Is(got.Err, want.Err)
+	}) {
+		t.Fatalf("events = %+v, want %+v", events, wantEvents)
+	}
+
 	want := []string{"run1", "run2", "clean2", "clean1"}
-	if !reflect.DeepEqual(order, want) {
+	if !slices.Equal(order, want) {
 		t.Fatalf("execution order = %v, want %v", order, want)
 	}
 }
 
 func TestRunStepsCleanupErrorStillRunsRemainingCleanups(t *testing.T) {
 	var cleaned []string
+	var failure StepEvent
+	cleanupErr := errors.New("umount busy")
 	steps := []Step{
 		{
 			Name: "a",
@@ -75,17 +83,24 @@ func TestRunStepsCleanupErrorStillRunsRemainingCleanups(t *testing.T) {
 			Run:  func(ctx context.Context) error { return nil },
 			Cleanup: func(ctx context.Context) error {
 				cleaned = append(cleaned, "b")
-				return errors.New("umount busy")
+				return cleanupErr
 			},
 		},
 	}
 
-	err := RunSteps(context.Background(), nil, steps)
+	err := RunSteps(context.Background(), func(event StepEvent) {
+		if event.Phase == StepCleanupFailed {
+			failure = event
+		}
+	}, steps)
+	if failure.Name != "b" || failure.Err != cleanupErr {
+		t.Fatalf("cleanup failure event = %+v", failure)
+	}
 	if err == nil {
 		t.Fatal("expected cleanup error")
 	}
 	want := []string{"b", "a"}
-	if !reflect.DeepEqual(cleaned, want) {
+	if !slices.Equal(cleaned, want) {
 		t.Fatalf("cleanup order = %v, want %v", cleaned, want)
 	}
 }

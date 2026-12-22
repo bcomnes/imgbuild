@@ -48,11 +48,7 @@ func TestStageGuestJobAndRunGuest(t *testing.T) {
 		},
 	}
 
-	t.Setenv("FORCE_COLOR", "")
-	t.Setenv("NO_COLOR", "")
-
-	colorOn := true
-	jobPath, err := stageGuestJob(cfg, stageDir, true, false, "", &colorOn)
+	jobPath, err := StageGuestJob(cfg, stageDir, true, false)
 	if err != nil {
 		t.Fatalf("stageGuestJob failed: %v", err)
 	}
@@ -84,9 +80,6 @@ func TestStageGuestJobAndRunGuest(t *testing.T) {
 		Runner: mr,
 	}); err != nil {
 		t.Fatalf("RunGuest failed: %v", err)
-	}
-	if os.Getenv("FORCE_COLOR") != "" || os.Getenv("NO_COLOR") != "" {
-		t.Fatalf("RunGuest must not mutate process-wide color env vars")
 	}
 	for _, cmd := range mr.names() {
 		if cmd == "parted" || cmd == "resize2fs" {

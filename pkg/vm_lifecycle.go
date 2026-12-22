@@ -10,7 +10,6 @@ import (
 	"slices"
 
 	"github.com/bcomnes/imgbuild/pkg/fsutil"
-	"github.com/bcomnes/imgbuild/pkg/termstyle"
 	"github.com/bcomnes/imgbuild/pkg/vmbundle"
 )
 
@@ -114,8 +113,7 @@ func prepareVMSession(cfg *Config, input CustomizeInput, opts BuildOptions) (*vm
 		sess.SourceName = sourceName
 	}
 
-	color := termstyle.ColorEnabled(opts.Stdout)
-	if _, err := stageGuestJob(cfg, stageDir, opts.NoQemu, growApplied, sess.SourceName, &color); err != nil {
+	if _, err := stageGuestJob(cfg, stageDir, opts.NoQemu, growApplied, sess.SourceName); err != nil {
 		sess.Cleanup()
 		return nil, err
 	}
