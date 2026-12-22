@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/bcomnes/imgbuild/v0/pkg/schema/imgbuild-v1.schema.json",
+  "vars": {
+    "source_url": "",
+    "checksum_url": "",
+    "image_path": ""
+  },
+  "source": {
+    "urls": ["${source_url}"],
+    "checksum_url": "${checksum_url}",
+    "checksum_type": "sha256"
+  },
+  "image": {
+    "path": "${image_path}",
+    "partitions": [{ "index": 1, "mountpoint": "/" }]
+  },
+  "provision": []
+}

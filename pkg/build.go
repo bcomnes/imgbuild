@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
+
+	"github.com/bcomnes/imgbuild/pkg/progress"
 )
 
 // ErrUnsupportedBackend is returned by ResolveBackend when an unrecognized backend name is requested.
@@ -25,13 +26,15 @@ type BuildOptions struct {
 	VMInitramfs string
 	// HTTPClient optionally overrides the HTTP client used for downloads.
 	HTTPClient *http.Client
+	// DownloadProgress optionally receives structured download updates.
+	DownloadProgress progress.Reporter
 	// Runner optionally overrides external OS command execution.
 	Runner CommandRunner
 	// Backend optionally overrides the platform default execution backend.
 	Backend Backend
-	// Stdout receives live output from provisioning scripts and status logs.
+	// Stdout receives live output from provisioning scripts and status logs. Nil discards output.
 	Stdout io.Writer
-	// Stderr receives warnings and error output.
+	// Stderr receives warnings and error output. Nil discards output.
 	Stderr io.Writer
 }
 
@@ -107,10 +110,10 @@ func Build(ctx context.Context, cfg *Config, opts BuildOptions) (*BuildResult, e
 		opts.Runner = OSCommandRunner{}
 	}
 	if opts.Stdout == nil {
-		opts.Stdout = os.Stdout
+		opts.Stdout = io.Discard
 	}
 	if opts.Stderr == nil {
-		opts.Stderr = os.Stderr
+		opts.Stderr = io.Discard
 	}
 
 	cacheDir, err := ResolveCacheDir(opts.CacheDir)
@@ -132,10 +135,11 @@ func Build(ctx context.Context, cfg *Config, opts BuildOptions) (*BuildResult, e
 	}
 
 	sourcePath, err := FetchSource(ctx, cfg.Source, cfg.BaseDir, DownloadOptions{
-		CacheDir:   cacheDir,
-		HTTPClient: opts.HTTPClient,
-		Runner:     opts.Runner,
-		Log:        opts.Stdout,
+		CacheDir:         cacheDir,
+		HTTPClient:       opts.HTTPClient,
+		Runner:           opts.Runner,
+		Log:              opts.Stdout,
+		DownloadProgress: opts.DownloadProgress,
 	})
 	if err != nil {
 		return nil, err

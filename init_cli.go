@@ -1,34 +1,16 @@
 package main
 
 import (
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-
-	imgbuild "github.com/bcomnes/imgbuild/pkg"
 )
 
-const starterConfig = `{
-  "$schema": "` + imgbuild.ConfigSchemaV1URL + `",
-  "vars": {
-    "source_url": "",
-    "checksum_url": "",
-    "image_path": ""
-  },
-  "source": {
-    "urls": ["${source_url}"],
-    "checksum_url": "${checksum_url}",
-    "checksum_type": "sha256"
-  },
-  "image": {
-    "path": "${image_path}",
-    "partitions": [{ "index": 1, "mountpoint": "/" }]
-  },
-  "provision": []
-}
-`
+//go:embed assets/starter-config.json
+var starterConfig string
 
 func runInitCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)

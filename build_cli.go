@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	imgbuild "github.com/bcomnes/imgbuild/pkg"
+	"github.com/bcomnes/imgbuild/pkg/cliprogress"
 	"github.com/bcomnes/imgbuild/pkg/termstyle"
 )
 
@@ -81,13 +82,14 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 	defer stop()
 
 	res, err := imgbuild.Build(ctx, cfg, imgbuild.BuildOptions{
-		CacheDir:    cacheDir,
-		NoQemu:      noQemu,
-		VMKernel:    vmKernel,
-		VMInitramfs: vmInitramfs,
-		Backend:     backend,
-		Stdout:      stdout,
-		Stderr:      stderr,
+		CacheDir:         cacheDir,
+		NoQemu:           noQemu,
+		VMKernel:         vmKernel,
+		VMInitramfs:      vmInitramfs,
+		Backend:          backend,
+		Stdout:           stdout,
+		DownloadProgress: cliprogress.Reporter(stdout),
+		Stderr:           stderr,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("build failed: %v", err)))

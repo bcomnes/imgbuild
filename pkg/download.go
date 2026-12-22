@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/bcomnes/imgbuild/pkg/fsutil"
+	"github.com/bcomnes/imgbuild/pkg/progress"
 )
 
 // DownloadOptions configures base image fetching and caching.
@@ -31,6 +32,8 @@ type DownloadOptions struct {
 	Runner CommandRunner
 	// Log receives progress messages.
 	Log io.Writer
+	// DownloadProgress optionally receives structured download updates.
+	DownloadProgress progress.Reporter
 }
 
 // ChecksumSpec holds a resolved checksum algorithm and lowercase hex digest.
@@ -365,7 +368,7 @@ func FetchSource(ctx context.Context, src SourceConfig, baseDir string, opts Dow
 			return localPath, nil
 		}
 
-		dst, err := downloadCachedHTTP(ctx, raw, filename, spec, src.UserAgent, imagesCacheDir, client, opts.Log)
+		dst, err := downloadCachedHTTP(ctx, raw, filename, spec, src.UserAgent, imagesCacheDir, client, opts.Log, opts.DownloadProgress)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", raw, err))
 			continue
@@ -386,7 +389,7 @@ func cacheKey(rawURL string, spec ChecksumSpec, filename string) string {
 	return prefix + "-" + safeName
 }
 
-func downloadCachedHTTP(ctx context.Context, rawURL, filename string, spec ChecksumSpec, userAgent, cacheDir string, client *http.Client, log io.Writer) (string, error) {
+func downloadCachedHTTP(ctx context.Context, rawURL, filename string, spec ChecksumSpec, userAgent, cacheDir string, client *http.Client, log io.Writer, report progress.Reporter) (string, error) {
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		return "", fmt.Errorf("create image cache dir: %w", err)
 	}
@@ -440,8 +443,10 @@ func downloadCachedHTTP(ctx context.Context, rawURL, filename string, spec Check
 			w = io.MultiWriter(tmpFile, h)
 		}
 
-		if _, err := io.Copy(w, fsutil.ContextReader(ctx, resp.Body)); err != nil {
-			return fmt.Errorf("download %s: %w", rawURL, err)
+		meter := progress.New(filename, resp.ContentLength, report)
+		_, copyErr := meter.Copy(w, fsutil.ContextReader(ctx, resp.Body))
+		if copyErr != nil {
+			return fmt.Errorf("download %s: %w", rawURL, copyErr)
 		}
 		if h != nil {
 			got := hex.EncodeToString(h.Sum(nil))

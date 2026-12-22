@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/bcomnes/imgbuild/pkg/fsutil"
+	"github.com/bcomnes/imgbuild/pkg/progress"
 )
 
 // DefaultAlpineMirror is the base URL for Alpine Linux package repositories.
@@ -79,6 +80,8 @@ type FetchAPKIndexOptions struct {
 	ForceRevalidate bool
 	// Log optionally receives cache revalidation warnings.
 	Log io.Writer
+	// DownloadProgress optionally receives structured download updates.
+	DownloadProgress progress.Reporter
 
 	nowFn func() time.Time
 }
@@ -100,6 +103,8 @@ type AlpineRepo struct {
 	HTTPClient *http.Client
 	// Log receives progress messages and cache revalidation warnings.
 	Log io.Writer
+	// DownloadProgress optionally receives structured download updates.
+	DownloadProgress progress.Reporter
 }
 
 // EffectiveMirror returns r.AlpineMirror or DefaultAlpineMirror when unset.
@@ -115,18 +120,19 @@ func (r AlpineRepo) EffectiveVersion() string {
 // FetchIndex downloads, verifies, caches, and parses APKINDEX.tar.gz for alpineArch and repos.
 func (r AlpineRepo) FetchIndex(ctx context.Context, alpineArch string, repos []string, forceRevalidate bool) (*APKIndex, error) {
 	return FetchAPKIndexWithOptions(ctx, r.EffectiveMirror(), r.EffectiveVersion(), alpineArch, repos, FetchAPKIndexOptions{
-		HTTPClient:      r.HTTPClient,
-		CacheDir:        r.CacheDir,
-		Keys:            r.APKIndexKeys,
-		TTL:             r.APKIndexTTL,
-		ForceRevalidate: forceRevalidate,
-		Log:             r.Log,
+		HTTPClient:       r.HTTPClient,
+		CacheDir:         r.CacheDir,
+		Keys:             r.APKIndexKeys,
+		TTL:              r.APKIndexTTL,
+		ForceRevalidate:  forceRevalidate,
+		Log:              r.Log,
+		DownloadProgress: r.DownloadProgress,
 	})
 }
 
 // DownloadAPK downloads, verifies, and caches pkg for alpineArch from r.
 func (r AlpineRepo) DownloadAPK(ctx context.Context, alpineArch string, pkg APKPackage) ([]byte, error) {
-	return DownloadAPK(ctx, r.HTTPClient, r.EffectiveMirror(), r.EffectiveVersion(), alpineArch, pkg, r.CacheDir)
+	return downloadAPK(ctx, r.HTTPClient, r.EffectiveMirror(), r.EffectiveVersion(), alpineArch, pkg, r.CacheDir, r.DownloadProgress)
 }
 
 type apkIndexCacheMeta struct {
@@ -282,7 +288,7 @@ func FetchAPKIndexWithOptions(ctx context.Context, mirror, version, alpineArch s
 	digestHasher := sha256.New()
 
 	for _, repo := range repos {
-		data, indexText, err := fetchVerifiedRepoIndex(ctx, client, mirror, version, alpineArch, repo, opts.CacheDir, keys, ttl, opts.ForceRevalidate, nowFn, opts.Log)
+		data, indexText, err := fetchVerifiedRepoIndex(ctx, client, mirror, version, alpineArch, repo, opts.CacheDir, keys, ttl, opts.ForceRevalidate, nowFn, opts.Log, opts.DownloadProgress)
 		if err != nil {
 			return nil, err
 		}
@@ -306,6 +312,7 @@ func fetchVerifiedRepoIndex(
 	forceRevalidate bool,
 	nowFn func() time.Time,
 	log io.Writer,
+	report progress.Reporter,
 ) (rawGZ, indexText []byte, err error) {
 	now := nowFn().UTC()
 	var (
@@ -380,7 +387,7 @@ func fetchVerifiedRepoIndex(
 		return nil, nil, fmt.Errorf("fetch %s: HTTP %d", url, resp.StatusCode)
 	}
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := progress.New(repo+"/APKINDEX.tar.gz", resp.ContentLength, report).ReadAll(resp.Body)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
@@ -434,6 +441,10 @@ func writeAPKIndexMeta(metaPath string, meta apkIndexCacheMeta) {
 // DownloadAPK downloads an .apk package, verifies its checksum against pkg.Checksum
 // and .PKGINFO datahash, and caches it under cacheDir if non-empty.
 func DownloadAPK(ctx context.Context, client *http.Client, mirror, version, alpineArch string, pkg APKPackage, cacheDir string) ([]byte, error) {
+	return downloadAPK(ctx, client, mirror, version, alpineArch, pkg, cacheDir, nil)
+}
+
+func downloadAPK(ctx context.Context, client *http.Client, mirror, version, alpineArch string, pkg APKPackage, cacheDir string, report progress.Reporter) ([]byte, error) {
 	client = cmp.Or(client, http.DefaultClient)
 	var cached string
 	if cacheDir != "" {
@@ -447,7 +458,7 @@ func DownloadAPK(ctx context.Context, client *http.Client, mirror, version, alpi
 	}
 
 	url := fmt.Sprintf("%s/%s/%s/%s/%s", strings.TrimRight(mirror, "/"), version, pkg.Repo, alpineArch, pkg.Filename())
-	data, err := httpGetBytes(ctx, client, url)
+	data, err := httpGetBytes(ctx, client, url, pkg.Filename(), report)
 	if err != nil {
 		return nil, fmt.Errorf("download %s: %w", url, err)
 	}
@@ -508,7 +519,7 @@ func ExtractAPK(apkBytes []byte, handler APKFileHandler) error {
 	return nil
 }
 
-func httpGetBytes(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+func httpGetBytes(ctx context.Context, client *http.Client, url, label string, report progress.Reporter) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -521,5 +532,5 @@ func httpGetBytes(ctx context.Context, client *http.Client, url string) ([]byte,
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
 	}
-	return io.ReadAll(resp.Body)
+	return progress.New(label, resp.ContentLength, report).ReadAll(resp.Body)
 }

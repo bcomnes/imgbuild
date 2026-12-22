@@ -54,7 +54,7 @@ func (c VMConfig) preflight(goArch string, opts BuildOptions) error {
 
 func (c VMConfig) resolveAssets(ctx context.Context, cacheDir, goArch string, opts BuildOptions) (kernelPath, initramfsPath string, err error) {
 	kernelOverride, initramfsOverride := c.effectiveOverrides(opts)
-	return vmbundle.ResolveVMAssets(ctx, cacheDir, goArch, kernelOverride, initramfsOverride, opts.HTTPClient, opts.Stdout)
+	return vmbundle.ResolveVMAssetsWithProgress(ctx, cacheDir, goArch, kernelOverride, initramfsOverride, opts.HTTPClient, opts.Stdout, opts.DownloadProgress)
 }
 
 func validateVMArch(goArch string) error {

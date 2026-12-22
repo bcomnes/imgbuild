@@ -25,6 +25,7 @@ import (
 	"github.com/bcomnes/imgbuild/pkg/arch"
 	"github.com/bcomnes/imgbuild/pkg/assetbuilder"
 	"github.com/bcomnes/imgbuild/pkg/fsutil"
+	"github.com/bcomnes/imgbuild/pkg/progress"
 	"github.com/bcomnes/imgbuild/pkg/qemuassets"
 	"github.com/bcomnes/imgbuild/pkg/vmassets"
 	"github.com/bcomnes/imgbuild/vm"
@@ -57,6 +58,11 @@ func ResolveVMAssets(
 	httpClient *http.Client,
 	stdout io.Writer,
 ) (kernelPath, initramfsPath string, err error) {
+	return ResolveVMAssetsWithProgress(ctx, cacheDir, goArch, kernelOverride, initramfsOverride, httpClient, stdout, nil)
+}
+
+// ResolveVMAssetsWithProgress is ResolveVMAssets with optional download updates.
+func ResolveVMAssetsWithProgress(ctx context.Context, cacheDir, goArch, kernelOverride, initramfsOverride string, httpClient *http.Client, stdout io.Writer, report progress.Reporter) (string, string, error) {
 	if kernelOverride != "" || initramfsOverride != "" {
 		if err := ValidateOverridePaths(kernelOverride, initramfsOverride); err != nil {
 			return "", "", err
@@ -72,7 +78,7 @@ func ResolveVMAssets(
 		return bundle.KernelPath, bundle.InitramfsPath, nil
 	}
 
-	return ensureAutoCachedVMBundle(ctx, cacheDir, goArch, httpClient, stdout)
+	return ensureAutoCachedVMBundle(ctx, cacheDir, goArch, httpClient, stdout, report)
 }
 
 // ResolveQemuSystemRunner returns a materialized Alpine musl QEMU system runner bundle
@@ -84,6 +90,11 @@ func ResolveQemuSystemRunner(
 	httpClient *http.Client,
 	stdout io.Writer,
 ) (*qemuassets.SystemBundle, error) {
+	return ResolveQemuSystemRunnerWithProgress(ctx, cacheDir, goArch, httpClient, stdout, nil)
+}
+
+// ResolveQemuSystemRunnerWithProgress is ResolveQemuSystemRunner with optional download updates.
+func ResolveQemuSystemRunnerWithProgress(ctx context.Context, cacheDir, goArch string, httpClient *http.Client, stdout io.Writer, report progress.Reporter) (*qemuassets.SystemBundle, error) {
 	if raw, ok := qemuassets.EmbeddedSystem(); ok {
 		return qemuassets.MaterializeSystem(cacheDir, goArch, raw)
 	}
@@ -94,9 +105,10 @@ func ResolveQemuSystemRunner(
 	}
 
 	repo := assetbuilder.AlpineRepo{
-		CacheDir:   filepath.Join(cacheDir, "apk-cache"),
-		HTTPClient: httpClient,
-		Log:        stdout,
+		CacheDir:         filepath.Join(cacheDir, "apk-cache"),
+		HTTPClient:       httpClient,
+		Log:              stdout,
+		DownloadProgress: report,
 	}
 	idx, err := repo.FetchIndex(ctx, alpineArch, []string{"main", "community"}, false)
 	if err != nil {
@@ -147,6 +159,7 @@ func ensureAutoCachedVMBundle(
 	cacheDir, goArch string,
 	httpClient *http.Client,
 	stdout io.Writer,
+	report progress.Reporter,
 ) (kernelPath, initramfsPath string, err error) {
 	alpineArch, err := arch.GoToAlpine(goArch)
 	if err != nil {
@@ -154,9 +167,10 @@ func ensureAutoCachedVMBundle(
 	}
 
 	repo := assetbuilder.AlpineRepo{
-		CacheDir:   filepath.Join(cacheDir, "apk-cache"),
-		HTTPClient: httpClient,
-		Log:        stdout,
+		CacheDir:         filepath.Join(cacheDir, "apk-cache"),
+		HTTPClient:       httpClient,
+		Log:              stdout,
+		DownloadProgress: report,
 	}
 	idx, err := repo.FetchIndex(ctx, alpineArch, []string{"main", "community"}, false)
 	if err != nil {
