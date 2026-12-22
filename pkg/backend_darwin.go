@@ -172,13 +172,8 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 	}
 
 	// On Apple Silicon, share Rosetta 2 for fast x86_64 Linux binary translation when installed.
-	if runtime.GOARCH == "arm64" && vz.LinuxRosettaDirectoryShareAvailability() == vz.LinuxRosettaAvailabilityInstalled {
-		if rosettaShare, rErr := vz.NewLinuxRosettaDirectoryShare(); rErr == nil {
-			if rosettaFS, fErr := vz.NewVirtioFileSystemDeviceConfiguration("rosetta"); fErr == nil {
-				rosettaFS.SetDirectoryShare(rosettaShare)
-				fsDevices = append(fsDevices, rosettaFS)
-			}
-		}
+	if rosettaFS := newRosettaVirtioFSDevice(); rosettaFS != nil {
+		fsDevices = append(fsDevices, rosettaFS)
 	}
 	vmCfg.SetDirectorySharingDevicesVirtualMachineConfiguration(fsDevices)
 
