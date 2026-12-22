@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Builds a self-contained imgbuild release binary with embedded platform assets
-# (-tags embedassets) and packages a release tarball into dist/.
+# (-tags embedassets) and packages a release tarball into ARTIFACTS_DIR (default: dist).
+# Used by both GitHub Actions (release-binaries.yml) and local releases (publish-release.sh).
 #
 # Required env vars:
-#   TARGET_OS    Target GOOS (linux or darwin)
-#   TARGET_ARCH  Target GOARCH (amd64 or arm64)
-#   RELEASE_TAG  Release git tag (e.g. v0.2.1)
+#   TARGET_OS      Target GOOS (linux or darwin)
+#   TARGET_ARCH    Target GOARCH (amd64 or arm64)
+#   RELEASE_TAG    Release git tag (e.g. v0.2.1)
+# Optional env vars:
+#   ARTIFACTS_DIR  Output directory for the tarball (default: dist)
 set -euo pipefail
 
 : "${TARGET_OS:?TARGET_OS is required}"
@@ -32,11 +35,16 @@ version="${RELEASE_TAG#v}"
 host_os="$(go env GOHOSTOS)"
 host_arch="$(go env GOHOSTARCH)"
 
+if [ "$TARGET_OS" = "darwin" ] && [ "$host_os" != "darwin" ]; then
+  echo "error: building ${TARGET_OS}/${TARGET_ARCH} requires a macOS host (current host: ${host_os}/${host_arch})" >&2
+  exit 1
+fi
+
 echo "Building imgbuild ${version} for ${TARGET_OS}/${TARGET_ARCH} on ${host_os}/${host_arch}"
 
 # Generate embedded assets. Use `go generate` natively when host matches target;
-# when cross-compiling (e.g. darwin/amd64 on Apple Silicon), invoke the asset builder
-# natively so it does not attempt to execute a cross-compiled helper binary.
+# when cross-compiling (e.g. darwin/amd64 or linux/* on Apple Silicon), invoke
+# the pure-Go asset builder natively so it never executes a cross-compiled helper.
 if [ "$TARGET_OS" = "$host_os" ] && [ "$TARGET_ARCH" = "$host_arch" ]; then
   go generate -tags embedassets ./...
 else
@@ -103,7 +111,7 @@ if [ "$TARGET_OS" = "$host_os" ] && [ "$TARGET_ARCH" = "$host_arch" ]; then
   fi
 fi
 
-out_dir="${PWD}/dist"
+out_dir="${ARTIFACTS_DIR:-${PWD}/dist}"
 mkdir -p "$out_dir"
 archive_path="${out_dir}/${archive_base}.tar.gz"
 COPYFILE_DISABLE=1 tar -C "$tmpdir" -czf "$archive_path" "$archive_base"

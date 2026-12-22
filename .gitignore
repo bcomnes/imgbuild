@@ -4,5 +4,6 @@ package-lock.json
 .claude
 /imgbuild
 /bin/
+/dist/
 pkg/vmassets/assets/
 pkg/qemuassets/assets/

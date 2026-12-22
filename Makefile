@@ -1,4 +1,4 @@
-.PHONY: all assets assets-qemu-amd64 assets-qemu-arm64 assets-qemu-system-amd64 assets-qemu-system-arm64 assets-vm-amd64 assets-vm-arm64 build build-embedded deps dev generate generate-embedded help test update-alpine version vet
+.PHONY: all assets assets-qemu-amd64 assets-qemu-arm64 assets-qemu-system-amd64 assets-qemu-system-arm64 assets-vm-amd64 assets-vm-arm64 build build-embedded deps dev generate generate-embedded help publish publish-binaries test update-alpine version vet
 
 CHECK_FILES ?= $$(go list ./... | grep -v /vendor/)
 UNAME_S := $(shell uname -s)
@@ -64,3 +64,9 @@ version: ## Run goversion. Usage: make version bump="patch" [files="-file=README
 		exit 1; \
 	fi
 	go tool github.com/bcomnes/goversion/v2 $(files) $(bump)
+
+publish: ## Publish current goversion release and binaries locally. Usage: make publish [args="-dry"]
+	./scripts/publish-release.sh $(args)
+
+publish-binaries: ## Build and upload all release binaries locally for RELEASE_TAG (defaults to version.go)
+	BUILD_ALL=1 ./scripts/publish-release-binaries.sh

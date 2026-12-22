@@ -13,9 +13,6 @@ on:
         description: Release tag to build and publish binaries for (defaults to latest git tag)
         required: false
         type: string
-  push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+*'
 
 permissions: {}
 
@@ -79,7 +76,8 @@ jobs:
           TARGET_OS: ${{ matrix.os }}
           TARGET_ARCH: ${{ matrix.arch }}
           RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
-        run: ./scripts/ci-build-release-binary.sh
+          ARTIFACTS_DIR: dist
+        run: ./scripts/build-release-binary.sh
 
       - name: Upload release archive artifact
         uses: actions/upload-artifact@v7
@@ -112,4 +110,4 @@ jobs:
           RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
           ARTIFACTS_DIR: dist
-        run: ./scripts/ci-publish-release-binaries.sh
+        run: ./scripts/publish-release-binaries.sh

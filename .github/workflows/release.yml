@@ -29,7 +29,7 @@ jobs:
     permissions:
       contents: write
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
+      tag: ${{ steps.bump.outputs.release-tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -44,19 +44,14 @@ jobs:
 
       - run: make all
 
-      - uses: bcomnes/go-bump@v0
+      - id: bump
+        uses: bcomnes/go-bump@v0
         with:
           version-type: ${{ inputs.version-type }}
           new-version: ${{ inputs.new-version }}
           github-token: ${{ github.token }}
           pre-publish: make all
           major-branch: 'true'
-
-      - name: Resolve bumped release tag
-        id: tag
-        env:
-          FROM_VERSION_GO: "1"
-        run: ./scripts/ci-resolve-release-tag.sh
 
   publish-binaries:
     needs: release
