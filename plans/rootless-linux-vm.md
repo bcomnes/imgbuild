@@ -78,3 +78,29 @@ Keep native Linux builds as the default until the VM backend has been exercised 
 - [x] Run native Linux integration (`integration-linux`), `linux/arm64` builds/assets/unit tests/missing-KVM preflight (`verify-linux-arm64` on `ubuntu-24.04-arm`), and a local Apple Silicon macOS `Virtualization.framework` smoke test.
 - [x] Run a direct `./imgbuild-plain build -backend=vm` CLI smoke step in CI (outside the repo and without `go` on `PATH`) to exercise static `os.Executable()` reuse end-to-end.
 - [ ] Run live `linux/arm64` KVM validation on a bare-metal ARM64 Linux host or self-hosted ARM64 runner before changing the Linux default backend.
+
+## 5. Domain boundaries and architecture cleanup
+
+Audit of the 7 domains (CLI & presentation, config & schema, host image I/O, Linux disk/chroot engine, host–guest microVM protocol, execution backends & hypervisors, and the Alpine VM/QEMU asset supply chain) identified the following boundary leaks to clean up:
+
+- [x] Extract shared low-level primitives into `pkg/fsutil` and `pkg/arch`:
+  - Atomic file writing is duplicated across `pkg/download.go` (`writeReaderAtomic`/`copyFileAtomic`), `pkg/assetbuilder/apk.go` (`writeFileAtomic`), and `pkg/vmassets/materialize.go` (`ensureFile`).
+  - Generic file helpers (`copyFile`) live in `pkg/download.go` and are borrowed by `pkg/guest.go`, `pkg/vm_lifecycle.go`, `pkg/arch.go`, and `pkg/provision.go`.
+  - `cleanCPIOName` in `pkg/assetbuilder/cpio.go` leaks across `apk.go`, `verify.go`, `build.go`, and `keys_sync.go` as a generic tar path normalizer.
+  - Go-to-Alpine architecture mapping (`amd64` ↔ `x86_64`, `arm64` ↔ `aarch64`) and QEMU system binary naming are duplicated across `pkg/vm_lifecycle.go`, `pkg/vmassets/materialize.go`, `pkg/assetbuilder/build.go`, and `pkg/integration_kvm_linux_test.go`.
+- [x] Decouple CLI presentation, error phrasing, and global environment mutation from `pkg`:
+  - `pkg/color.go` mixes ANSI terminal styling and `NO_COLOR`/`FORCE_COLOR`/`CI` detection into the core library `pkg`; move it to `pkg/termstyle`.
+  - `RunGuest` in `pkg/guest.go` mutates process-wide `os.Setenv`/`os.Unsetenv` (`TERM`, `FORCE_COLOR`, `NO_COLOR`, `CLICOLOR_FORCE`) as an implicit channel to `pkg/color.go` instead of passing explicit color/env state through `LinuxPipelineOptions` and `RunSteps`.
+  - `pkg/backend_linux.go`, `pkg/backend_darwin.go`, `pkg/vm_lifecycle.go`, `pkg/qemu_linux_args.go`, and `pkg/vmassets/materialize.go` hardcode CLI flags (`-backend=native`, `-vm-kernel`, `-vm-initramfs`) inside Go library errors.
+  - `build_cli.go` duplicates the backend name validation switch from `pkg/build.go` (`ResolveBackend`).
+  - Root `doc.go` has an outdated macOS-only package comment that collides with the package comment in `main.go`.
+- [x] Separate VM session management from on-demand asset building, toolchain introspection, and QEMU CLI escaping:
+  - `pkg/vm_lifecycle.go` mixes per-build VM sessions (`prepareVMSession`, `stageIsolatedSourceArchive`, `verifyGuestStatus`) with on-demand Alpine bundle building (`ensureAutoCachedVMBundle`, `resolveQemuSystemRunner` importing `pkg/assetbuilder` and `vm`), Go-toolchain/ELF/repo-root introspection (`resolveAutoGuestBinary`, `isStaticLinuxELF`, `findImgbuildRepoRoot`), and QEMU option escaping (`formatQemuOptValue`, used only by `pkg/qemu_linux_args.go`).
+  - Extract on-demand VM/QEMU asset resolution and guest binary introspection into `pkg/vmbundle`, and move `formatQemuOptValue` into `pkg/qemu_linux_args.go`.
+- [x] Separate repo key-sync maintenance from `pkg/assetbuilder` and split archive extraction from HTTP downloading:
+  - `pkg/assetbuilder/keys_sync.go` mixes repo-mutating key maintenance (`pkg/assetbuilder/keys/` + `provenance.json`) into the asset builder package; extract it to `pkg/keysync` consumed by `vm/buildassets`.
+  - `pkg/download.go` (731 lines) combines HTTP downloading, checksum verification, cache path resolution, and base disk archive extraction (`ExtractImage`); split archive extraction into `pkg/extract.go`.
+- [x] Make internal handoffs explicit across `Build()`, `Backend.Customize`, `GuestJob`, and `RunLinuxPipeline`, and unexport test-only hooks:
+  - `BuildOptions.SourceArchivePath` in `pkg/build.go` leaks an internal `Build()` → `Backend.Customize` handoff onto a public options struct; replace it with `CustomizeInput{ImagePath, SourceArchivePath}` on `Backend.Customize`.
+  - `stageGuestJob` in `pkg/guest.go` encodes host pre-grow state by mutating cloned `Config.Image` (`Expand`, `Size`, `SizeBytes`) while `GuestJob.GrowApplied` is serialized and ignored by `RunGuest`; stop mutating `guestCfg.Image` and pass `GrowApplied: job.GrowApplied` explicitly into `LinuxPipelineOptions`.
+  - Unexport test-only fields (`LinuxBackend.SkipRootCheck`, `LinuxVMBackend.KVMPath`, `FetchAPKIndexOptions.Now`, and `LinuxPipelineOptions.{HostArch,BinfmtDir,ProcMountsPath}`) so public structs stay focused on real caller APIs.
