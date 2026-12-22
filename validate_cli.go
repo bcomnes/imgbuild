@@ -59,7 +59,7 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&printJSON, "json", false, "Print resolved configuration as JSON")
 	fs.BoolVar(&checkSchema, "schema", false, "Also check the input JSON against the bundled v1 schema")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: imgbuild validate [flags] <config.json>")
+		fmt.Fprintln(stderr, "Usage: imgbuild validate [flags] [config.json] (default: imgbuild.json)")
 		fs.PrintDefaults()
 	}
 
@@ -72,13 +72,14 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 	errStyle := termstyle.Detect(stderr)
 	outStyle := termstyle.Detect(stdout)
 
-	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, errStyle.Error("error: expected exactly one config file argument"))
+	if fs.NArg() > 1 {
+		fmt.Fprintln(stderr, errStyle.Error("error: expected at most one config file argument"))
 		fs.Usage()
 		return 2
 	}
 
-	cfg, err := imgbuild.LoadConfig(fs.Arg(0), imgbuild.LoadOptions{
+	path := configPath(fs.Args())
+	cfg, err := imgbuild.LoadConfig(path, imgbuild.LoadOptions{
 		VarFiles:    varFiles,
 		Vars:        vars,
 		CheckSchema: checkSchema,
@@ -98,7 +99,7 @@ func runValidateCommand(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	fmt.Fprintln(stdout, outStyle.Success(fmt.Sprintf("Configuration is valid: %s", fs.Arg(0))))
+	fmt.Fprintln(stdout, outStyle.Success(fmt.Sprintf("Configuration is valid: %s", path)))
 	fmt.Fprintf(stdout, "  Source:     %s\n", cfg.Source.URLs[0])
 	fmt.Fprintf(stdout, "  Image:      %s", cfg.Image.Path)
 	if cfg.Image.Method == "new" {
