@@ -113,3 +113,25 @@ Audit of the 7 domains (CLI & presentation, config & schema, host image I/O, Lin
 - Architectural trade-offs retained intentionally:
   - `pkg` keeps both host `Build` and guest `RunGuest` so plain `go build .` on Linux can reuse static `os.Executable()` directly inside the initramfs without requiring a second guest binary or `go` on `PATH` at runtime.
   - Live bare-metal `linux/arm64` KVM validation and post-release `bcomnes/homebrew-tap` updates are deferred for later.
+
+## 6. Context propagation and cancellation
+
+- [x] Make long-running streaming I/O cancellable via `fsutil.ContextReader`:
+  - Add `fsutil.ContextReader(ctx, r)` in `pkg/fsutil/fsutil.go` and thread `ctx` into `ExtractImage` (`.img`/`.raw`, `.qcow2`, `.gz`, `.zip`, `.xz`, `.zst`), `PackageOutput` (`gz`, `xz`, `zst`, `HashFileContext`), `FetchSource` local/cache hashing, and `pkg/assetbuilder` package loops.
+- [x] Replace unbounded `context.Background()` in teardown with bounded detached cleanup contexts:
+  - Pass a `context.Context` into `Step.Cleanup` created via `context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)` in `pkg/runner.go`, and use bounded detached cleanup contexts in `pkg/pipeline.go` and `pkg/blockdev.go`.
+- [x] Fix remaining context handling gaps:
+  - Check `ctx.Err()` after `waitForBlockNode` in `pkg/blockdev.go` instead of falling back to `kpartx` on cancellation.
+  - Wire `ctx` into `SetupEmulation` and `RegisterBinfmt` in `pkg/arch.go` (using `exec.CommandContext`) and check `ctx.Err()` between host phases in `pkg/build.go`.
+  - Wire `signal.NotifyContext` (`SIGINT`, `SIGTERM`) in `vm/buildassets/main.go`.
+- [x] Terminate child process groups cleanly on cancellation in `OSCommandRunner.Run`:
+  - Configure `Setpgid: true`, process-group `Cancel` signaling, and `WaitDelay` on Unix in `pkg/exec_unix.go` so cancelling `chroot` provisioners or `unarchive_cmd` terminates grandchildren and does not hang on open pipes.
+
+## 7. Struct composition and embedding
+
+- [x] Extract `VMConfig` and embed it in `DarwinBackend`, `LinuxVMBackend`, and `qemuRunConfig`:
+  - Consolidate `CPUs`, `MemoryBytes`, `KernelPath`, and `InitramfsPath` along with `effectiveCPUs`, `effectiveMemoryBytes`, `preflight`, and `resolveAssets` onto `VMConfig` in `pkg/vm_lifecycle.go`, removing duplicated VM sizing and asset-resolution logic across `pkg/backend_darwin.go`, `pkg/backend_linux_vm.go`, and `pkg/qemu_linux_args.go`.
+- [x] Extract `AlpineRepo` from `assetbuilder.BuildOptions` and embed it across `pkg/assetbuilder` and `pkg/keysync`:
+  - Pull Alpine mirror, version, cache, signing keys, TTL, HTTP client, and logger plus `FetchIndex` / `DownloadAPK` methods into `assetbuilder.AlpineRepo`, embed it in `assetbuilder.BuildOptions`, and give `pkg/keysync` its own `Options` struct embedding `assetbuilder.AlpineRepo` instead of accepting VM-only `BuildOptions`.
+- [x] Embed `CustomizeInput` in `LinuxPipelineOptions`:
+  - Eliminate manual `ImagePath` / `SourceArchivePath` field copying in `pkg/backend_linux.go` while preserving promoted field access on `LinuxPipelineOptions`.
