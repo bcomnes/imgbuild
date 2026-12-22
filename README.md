@@ -97,7 +97,11 @@ Both `build` and `validate` use `imgbuild.json` in the current directory unless 
 
 ### Shell completion
 
-To enable Tab completion for local config paths and path flags such as `-var-file`, add the line for your shell to its startup file:
+Tab completion is available for local config paths and path flags such as `-var-file`.
+The [Homebrew formula](https://github.com/bcomnes/homebrew-tap/blob/master/Formula/imgbuild.rb) installs the Bash and Zsh completion files automatically.
+If Bash completion or Zsh’s `compinit` is enabled, no `imgbuild`-specific shell setup is needed.
+
+For other installations, add the line for your shell to its startup file:
 
 ```bash
 # Bash (~/.bashrc)
@@ -109,10 +113,6 @@ source <(imgbuild completion bash)
 source <(imgbuild completion zsh)
 ```
 
-The Homebrew formula does not yet install completion files, so Homebrew users should use the setup above for now.
-Once a release includes these scripts, the [tap](https://github.com/bcomnes/homebrew-tap) can install them in Homebrew’s standard Bash and Zsh completion directories instead.
-Bash can use the current script as-is; Zsh needs an autoloadable `_imgbuild` file rather than the sourceable output shown above.
-Then users with Bash completion or Zsh’s `compinit` enabled won’t need an `imgbuild`-specific startup line.
 
 ### Example Configuration (`imgbuild.json`)
 
