@@ -51,7 +51,7 @@ jobs:
           new-version: ${{ inputs.new-version }}
           github-token: ${{ github.token }}
           pre-publish: make all
-          major-branch: 'true'
+          upload-release-assets: 'false'
 
   publish-binaries:
     needs: release

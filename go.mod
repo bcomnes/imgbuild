@@ -14,7 +14,7 @@ require (
 
 require (
 	github.com/Code-Hex/go-infinity-channel v1.0.0 // indirect
-	github.com/bcomnes/goversion/v2 v2.5.2 // indirect
-	golang.org/x/mod v0.42.0 // indirect
+	github.com/bcomnes/goversion/v2 v2.6.0 // indirect
+	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/text v0.14.0 // indirect
 )

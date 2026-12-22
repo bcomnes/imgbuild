@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Generates SHA256SUMS.txt across release tarballs and uploads all release archives
-# and checksums to the GitHub Release for RELEASE_TAG.
-# Used by both GitHub Actions (release-binaries.yml) and local releases (publish-release.sh).
+# and checksums to the GitHub Release for RELEASE_TAG (used by release-binaries.yml
+# after matrix builds, or locally via `make publish-binaries`).
 #
 # Optional env vars:
 #   RELEASE_TAG      Release git tag (defaults to v<Version> from version.go)
@@ -56,29 +56,11 @@ if [ "${BUILD_ALL:-0}" = "1" ]; then
   done
 fi
 
+ARTIFACTS_DIR="$artifacts_dir" ./scripts/generate-release-checksums.sh
+
 shopt -s nullglob
 archives=("${artifacts_dir}"/*.tar.gz)
 shopt -u nullglob
-
-if [ "${#archives[@]}" -eq 0 ]; then
-  echo "error: no *.tar.gz release archives found in '${artifacts_dir}'" >&2
-  exit 1
-fi
-
-(
-  cd "$artifacts_dir"
-  LC_ALL=C
-  shopt -s nullglob
-  files=(*.tar.gz)
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "${files[@]}" > SHA256SUMS.txt
-  else
-    shasum -a 256 "${files[@]}" > SHA256SUMS.txt
-  fi
-)
-
-echo "Generated ${artifacts_dir}/SHA256SUMS.txt:"
-cat "${artifacts_dir}/SHA256SUMS.txt"
 
 if [ "${DRY_RUN:-0}" = "1" ]; then
   echo "Dry run: would upload ${#archives[@]} archive(s) and SHA256SUMS.txt to GitHub Release ${release_tag}"

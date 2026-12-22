@@ -65,8 +65,8 @@ version: ## Run goversion. Usage: make version bump="patch" [files="-file=README
 	fi
 	go tool github.com/bcomnes/goversion/v2 $(files) $(bump)
 
-publish: ## Publish current goversion release and binaries locally. Usage: make publish [args="-dry"]
-	./scripts/publish-release.sh $(args)
+publish: ## Publish the current version with goversion. Usage: make publish [args="-dry"]
+	go tool github.com/bcomnes/goversion/v2 publish $(args)
 
 publish-binaries: ## Build and upload all release binaries locally for RELEASE_TAG (defaults to version.go)
 	BUILD_ALL=1 ./scripts/publish-release-binaries.sh

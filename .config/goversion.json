@@ -1,0 +1,8 @@
+{
+  "publish": {
+    "majorBranch": true,
+    "timeout": "15m",
+    "prePublish": "./scripts/pre-publish-release.sh",
+    "releaseAssetsDir": "dist"
+  }
+}
