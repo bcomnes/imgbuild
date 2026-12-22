@@ -2,22 +2,25 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
+	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	imgbuild "github.com/bcomnes/imgbuild/pkg"
+	"github.com/bcomnes/imgbuild/pkg/cache"
 	"github.com/bcomnes/imgbuild/pkg/termstyle"
 )
 
 type cacheCategorySliceFlag struct {
-	values []imgbuild.CacheCategory
+	values []cache.Category
 }
 
 func (f *cacheCategorySliceFlag) String() string {
@@ -34,13 +37,154 @@ func (f *cacheCategorySliceFlag) Set(raw string) error {
 		if part == "" {
 			continue
 		}
-		cat, err := imgbuild.ParseCacheCategory(part)
+		cat, err := cache.ParseCategory(part)
 		if err != nil {
 			return err
 		}
 		f.values = append(f.values, cat)
 	}
 	return nil
+}
+
+type cacheSortField string
+
+const (
+	cacheSortCategory cacheSortField = "category"
+	cacheSortName     cacheSortField = "name"
+	cacheSortSize     cacheSortField = "size"
+	cacheSortModified cacheSortField = "modified"
+)
+
+func parseCacheSortField(raw string) (cacheSortField, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "category":
+		return cacheSortCategory, nil
+	case "name":
+		return cacheSortName, nil
+	case "size":
+		return cacheSortSize, nil
+	case "modified":
+		return cacheSortModified, nil
+	default:
+		return "", fmt.Errorf("unknown sort field %q (supported: category, name, size, modified)", raw)
+	}
+}
+
+// parseCacheDuration parses a strictly positive duration string accepting all
+// standard Go duration units (ns, us, µs, μs, ms, s, m, h) plus d (24h) and
+// w (7*24h), including fractional and compound forms such as "1.5d" or "1w2d12h".
+func parseCacheDuration(raw string) (time.Duration, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, errors.New("duration must not be empty")
+	}
+	if strings.HasPrefix(s, "-") {
+		return 0, fmt.Errorf("duration %q must be positive", raw)
+	}
+	if strings.HasPrefix(s, "+") {
+		s = s[1:]
+	}
+	if s == "" {
+		return 0, fmt.Errorf("invalid duration %q", raw)
+	}
+
+	var total float64
+	i := 0
+	for i < len(s) {
+		numStart := i
+		seenDot := false
+		for i < len(s) {
+			ch := s[i]
+			if ch >= '0' && ch <= '9' {
+				i++
+				continue
+			}
+			if ch == '.' && !seenDot {
+				seenDot = true
+				i++
+				continue
+			}
+			break
+		}
+		if i == numStart || s[numStart:i] == "." {
+			return 0, fmt.Errorf("invalid duration %q", raw)
+		}
+		val, err := strconv.ParseFloat(s[numStart:i], 64)
+		if err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
+			return 0, fmt.Errorf("invalid duration %q", raw)
+		}
+
+		unitStart := i
+		for i < len(s) {
+			ch := s[i]
+			if (ch >= '0' && ch <= '9') || ch == '.' {
+				break
+			}
+			i++
+		}
+		unit := s[unitStart:i]
+		if unit == "" {
+			return 0, fmt.Errorf("missing unit in duration %q", raw)
+		}
+
+		var mult time.Duration
+		switch unit {
+		case "ns":
+			mult = time.Nanosecond
+		case "us", "µs", "μs":
+			mult = time.Microsecond
+		case "ms":
+			mult = time.Millisecond
+		case "s":
+			mult = time.Second
+		case "m":
+			mult = time.Minute
+		case "h":
+			mult = time.Hour
+		case "d":
+			mult = 24 * time.Hour
+		case "w":
+			mult = 7 * 24 * time.Hour
+		default:
+			return 0, fmt.Errorf("unknown unit %q in duration %q", unit, raw)
+		}
+
+		part := val * float64(mult)
+		if part > float64(math.MaxInt64) || total > float64(math.MaxInt64)-part {
+			return 0, fmt.Errorf("duration %q overflows time.Duration", raw)
+		}
+		total += part
+	}
+
+	d := time.Duration(math.Round(total))
+	if d <= 0 {
+		return 0, fmt.Errorf("duration %q must be positive", raw)
+	}
+	return d, nil
+}
+
+func resolveCacheDirWithSource(override string) (dir, source, envVar string, err error) {
+	dir, err = imgbuild.ResolveCacheDir(override)
+	if err != nil {
+		return "", "", "", err
+	}
+	envVar = strings.TrimSpace(os.Getenv("IMGBUILD_CACHE_DIR"))
+	switch {
+	case strings.TrimSpace(override) != "":
+		source = "flag"
+	case envVar != "":
+		source = "env"
+	default:
+		source = "default"
+	}
+	return dir, source, envVar, nil
+}
+
+func resolveSubCacheDir(parent, child string) string {
+	if strings.TrimSpace(child) != "" {
+		return child
+	}
+	return parent
 }
 
 func printCacheUsage(w io.Writer) {
@@ -102,30 +246,6 @@ func runCacheCommand(args []string, stdout, stderr io.Writer) int {
 		printCacheUsage(stderr)
 		return 2
 	}
-}
-
-func resolveSubCacheDir(parent, child string) string {
-	if strings.TrimSpace(child) != "" {
-		return child
-	}
-	return parent
-}
-
-func writeJSON(w io.Writer, stderr io.Writer, v any) int {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		fmt.Fprintf(stderr, "error encoding JSON: %v\n", err)
-		return 1
-	}
-	return 0
-}
-
-func formatCacheTime(t time.Time) string {
-	if t.IsZero() {
-		return "-"
-	}
-	return t.UTC().Format(time.RFC3339)
 }
 
 func runCacheDirCommand(parentCacheDir string, args []string, stdout, stderr io.Writer) int {
@@ -191,11 +311,15 @@ func runCacheInfoCommand(parentCacheDir string, args []string, stdout, stderr io
 	effectiveCacheDir := resolveSubCacheDir(parentCacheDir, cacheDir)
 
 	if fs.NArg() == 1 {
+		rootDir, err := imgbuild.ResolveCacheDir(effectiveCacheDir)
+		if err != nil {
+			fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("cache error: %v", err)))
+			return 1
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 
-		entry, err := imgbuild.InspectCacheEntry(ctx, fs.Arg(0), imgbuild.CacheInspectOptions{
-			CacheDir:        effectiveCacheDir,
+		entry, err := cache.Inspect(ctx, rootDir, fs.Arg(0), cache.InspectOptions{
 			ComputeChecksum: computeChecksum,
 		})
 		if err != nil {
@@ -205,7 +329,7 @@ func runCacheInfoCommand(parentCacheDir string, args []string, stdout, stderr io
 		if printJSON {
 			return writeJSON(stdout, stderr, entry)
 		}
-		printCacheEntryInfo(stdout, entry)
+		renderCacheEntry(stdout, entry)
 		return 0
 	}
 
@@ -215,94 +339,22 @@ func runCacheInfoCommand(parentCacheDir string, args []string, stdout, stderr io
 		return 2
 	}
 
-	info, err := imgbuild.GetCacheInfo(imgbuild.CacheStatsOptions{
-		CacheDir: effectiveCacheDir,
-	})
+	rootDir, source, envVar, err := resolveCacheDirWithSource(effectiveCacheDir)
+	if err != nil {
+		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("cache error: %v", err)))
+		return 1
+	}
+
+	stats, err := cache.Stat(rootDir)
 	if err != nil {
 		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("cache error: %v", err)))
 		return 1
 	}
 	if printJSON {
-		return writeJSON(stdout, stderr, info)
+		return writeJSON(stdout, stderr, buildCacheInfoJSON(stats, source, envVar))
 	}
-
-	fmt.Fprintf(stdout, "Cache dir:   %s\n", info.CacheDir)
-	fmt.Fprintf(stdout, "Source:      %s\n", info.Source)
-	if info.EnvVar != "" {
-		fmt.Fprintf(stdout, "Env var:     IMGBUILD_CACHE_DIR=%s\n", info.EnvVar)
-	}
-	fmt.Fprintf(stdout, "Exists:      %t\n", info.Exists)
-	fmt.Fprintf(stdout, "Entries:     %d\n", info.TotalEntries)
-	fmt.Fprintf(stdout, "Files:       %d\n", info.TotalFiles)
-	fmt.Fprintf(stdout, "Total size:  %s\n", imgbuild.FormatBytes(info.TotalBytes))
-	if !info.OldestModTime.IsZero() {
-		fmt.Fprintf(stdout, "Oldest:      %s\n", formatCacheTime(info.OldestModTime))
-		fmt.Fprintf(stdout, "Newest:      %s\n", formatCacheTime(info.NewestModTime))
-	}
-	fmt.Fprintln(stdout)
-	fmt.Fprintln(stdout, "Categories:")
-	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "  CATEGORY\tENTRIES\tFILES\tSIZE\tDESCRIPTION")
-	for _, c := range info.Categories {
-		fmt.Fprintf(tw, "  %s\t%d\t%d\t%s\t%s\n",
-			c.Category,
-			c.EntryCount,
-			c.FileCount,
-			imgbuild.FormatBytes(c.SizeBytes),
-			c.Description,
-		)
-	}
-	_ = tw.Flush()
+	renderCacheInfo(stdout, stats, source, envVar)
 	return 0
-}
-
-func printCacheEntryInfo(w io.Writer, e *imgbuild.CacheEntry) {
-	fmt.Fprintf(w, "ID:        %s\n", e.EntryID())
-	fmt.Fprintf(w, "Category:  %s\n", e.Category)
-	fmt.Fprintf(w, "Name:      %s\n", e.Name)
-	fmt.Fprintf(w, "Path:      %s\n", e.Path)
-	fmt.Fprintf(w, "Kind:      %s\n", e.Kind)
-	fmt.Fprintf(w, "Size:      %s (%d bytes)\n", imgbuild.FormatBytes(e.SizeBytes), e.SizeBytes)
-	fmt.Fprintf(w, "Files:     %d\n", e.FileCount)
-	fmt.Fprintf(w, "Modified:  %s\n", formatCacheTime(e.ModTime))
-	if e.Key != "" {
-		fmt.Fprintf(w, "Key:       %s\n", e.Key)
-	}
-	if e.Filename != "" {
-		fmt.Fprintf(w, "Filename:  %s\n", e.Filename)
-	}
-	if e.Arch != "" {
-		fmt.Fprintf(w, "Arch:      %s\n", e.Arch)
-	}
-	if e.Ready != nil {
-		fmt.Fprintf(w, "Ready:     %t\n", *e.Ready)
-	}
-	if e.Temporary {
-		fmt.Fprintf(w, "Temporary: true\n")
-	}
-	if e.SHA256 != "" {
-		fmt.Fprintf(w, "SHA-256:   %s\n", e.SHA256)
-	}
-	if e.APKIndex != nil {
-		fmt.Fprintf(w, "Fetched:   %s\n", formatCacheTime(e.APKIndex.FetchedAt))
-		if e.APKIndex.ETag != "" {
-			fmt.Fprintf(w, "ETag:      %s\n", e.APKIndex.ETag)
-		}
-		if e.APKIndex.LastModified != "" {
-			fmt.Fprintf(w, "Upstream:  %s\n", e.APKIndex.LastModified)
-		}
-	}
-	if len(e.Files) > 0 {
-		fmt.Fprintln(w, "Contents:")
-		const maxDisplay = 20
-		limit := min(len(e.Files), maxDisplay)
-		for _, f := range e.Files[:limit] {
-			fmt.Fprintf(w, "  %s\n", f)
-		}
-		if len(e.Files) > maxDisplay {
-			fmt.Fprintf(w, "  ... (%d more files; use -json for full list)\n", len(e.Files)-maxDisplay)
-		}
-	}
 }
 
 func runCacheStatsCommand(parentCacheDir string, args []string, stdout, stderr io.Writer) int {
@@ -333,60 +385,22 @@ func runCacheStatsCommand(parentCacheDir string, args []string, stdout, stderr i
 		return 2
 	}
 
-	info, err := imgbuild.GetCacheInfo(imgbuild.CacheStatsOptions{
-		CacheDir:   resolveSubCacheDir(parentCacheDir, cacheDir),
-		Categories: categories.values,
-	})
+	rootDir, err := imgbuild.ResolveCacheDir(resolveSubCacheDir(parentCacheDir, cacheDir))
+	if err != nil {
+		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("cache error: %v", err)))
+		return 1
+	}
+
+	stats, err := cache.Stat(rootDir, categories.values...)
 	if err != nil {
 		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("cache error: %v", err)))
 		return 1
 	}
 	if printJSON {
-		return writeJSON(stdout, stderr, info)
+		return writeJSON(stdout, stderr, stats)
 	}
-
-	fmt.Fprintf(stdout, "Cache dir: %s\n", info.CacheDir)
-	if !info.Exists {
-		fmt.Fprintln(stdout, "Cache directory does not exist yet.")
-	}
-	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "CATEGORY\tENTRIES\tFILES\tSIZE\tSHARE")
-	for _, c := range info.Categories {
-		share := 0.0
-		if info.TotalBytes > 0 {
-			share = 100 * float64(c.SizeBytes) / float64(info.TotalBytes)
-		}
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%.1f%%\n",
-			c.Category,
-			c.EntryCount,
-			c.FileCount,
-			imgbuild.FormatBytes(c.SizeBytes),
-			share,
-		)
-	}
-	totalShare := "0.0%"
-	if info.TotalBytes > 0 {
-		totalShare = "100.0%"
-	}
-	fmt.Fprintf(tw, "TOTAL\t%d\t%d\t%s\t%s\n",
-		info.TotalEntries,
-		info.TotalFiles,
-		imgbuild.FormatBytes(info.TotalBytes),
-		totalShare,
-	)
-	_ = tw.Flush()
-	if !info.OldestModTime.IsZero() {
-		fmt.Fprintf(stdout, "Oldest: %s\n", formatCacheTime(info.OldestModTime))
-		fmt.Fprintf(stdout, "Newest: %s\n", formatCacheTime(info.NewestModTime))
-	}
+	renderCacheStats(stdout, stats)
 	return 0
-}
-
-type cacheListJSONOutput struct {
-	CacheDir   string                `json:"cache_dir"`
-	Count      int                   `json:"count"`
-	TotalBytes int64                 `json:"total_bytes"`
-	Entries    []imgbuild.CacheEntry `json:"entries"`
 }
 
 func runCacheListCommand(parentCacheDir string, args []string, stdout, stderr io.Writer) int {
@@ -419,67 +433,30 @@ func runCacheListCommand(parentCacheDir string, args []string, stdout, stderr io
 		return 2
 	}
 
-	sortField, err := imgbuild.ParseCacheSortField(sortBy)
+	sortField, err := parseCacheSortField(sortBy)
 	if err != nil {
 		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("error: %v", err)))
 		fs.Usage()
 		return 2
 	}
 
-	effectiveCacheDir := resolveSubCacheDir(parentCacheDir, cacheDir)
-	resolvedDir, err := imgbuild.ResolveCacheDir(effectiveCacheDir)
+	rootDir, err := imgbuild.ResolveCacheDir(resolveSubCacheDir(parentCacheDir, cacheDir))
 	if err != nil {
 		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("cache error: %v", err)))
 		return 1
 	}
 
-	entries, err := imgbuild.ListCache(imgbuild.CacheListOptions{
-		CacheDir:   effectiveCacheDir,
-		Categories: categories.values,
-		Sort:       sortField,
-	})
+	entries, err := cache.List(rootDir, categories.values...)
 	if err != nil {
 		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("cache error: %v", err)))
 		return 1
 	}
-
-	var totalBytes int64
-	for _, e := range entries {
-		totalBytes += e.SizeBytes
-	}
+	sortCacheEntries(entries, sortField)
 
 	if printJSON {
-		return writeJSON(stdout, stderr, cacheListJSONOutput{
-			CacheDir:   resolvedDir,
-			Count:      len(entries),
-			TotalBytes: totalBytes,
-			Entries:    entries,
-		})
+		return writeJSON(stdout, stderr, buildCacheListJSON(rootDir, entries))
 	}
-
-	if len(entries) == 0 {
-		fmt.Fprintf(stdout, "No cached entries found in %s\n", resolvedDir)
-		return 0
-	}
-
-	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "CATEGORY\tNAME\tSIZE\tMODIFIED")
-	for _, e := range entries {
-		name := e.Name
-		if e.Temporary {
-			name += " [temp]"
-		} else if e.Ready != nil && !*e.Ready {
-			name += " [incomplete]"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n",
-			e.Category,
-			name,
-			imgbuild.FormatBytes(e.SizeBytes),
-			formatCacheTime(e.ModTime),
-		)
-	}
-	_ = tw.Flush()
-	fmt.Fprintf(stdout, "Total: %d entry(ies), %s\n", len(entries), imgbuild.FormatBytes(totalBytes))
+	renderCacheList(stdout, rootDir, entries)
 	return 0
 }
 
@@ -510,22 +487,27 @@ func runCacheClearCommand(parentCacheDir string, args []string, stdout, stderr i
 	errStyle := termstyle.Detect(stderr)
 	outStyle := termstyle.Detect(stdout)
 
-	var olderThan time.Duration
+	var before time.Time
 	if strings.TrimSpace(olderThanRaw) != "" {
-		d, err := imgbuild.ParseCacheDuration(olderThanRaw)
+		d, err := parseCacheDuration(olderThanRaw)
 		if err != nil {
 			fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("error: invalid -older-than %q: %v", olderThanRaw, err)))
 			fs.Usage()
 			return 2
 		}
-		olderThan = d
+		before = time.Now().Add(-d)
 	}
 
-	res, err := imgbuild.ClearCache(imgbuild.CacheClearOptions{
-		CacheDir:   resolveSubCacheDir(parentCacheDir, cacheDir),
+	rootDir, err := imgbuild.ResolveCacheDir(resolveSubCacheDir(parentCacheDir, cacheDir))
+	if err != nil {
+		fmt.Fprintln(stderr, errStyle.Error(fmt.Sprintf("cache error: %v", err)))
+		return 1
+	}
+
+	res, err := cache.Clear(rootDir, cache.ClearOptions{
 		Categories: categories.values,
 		Entries:    fs.Args(),
-		OlderThan:  olderThan,
+		Before:     before,
 		DryRun:     dryRun,
 	})
 	if err != nil {
@@ -535,20 +517,6 @@ func runCacheClearCommand(parentCacheDir string, args []string, stdout, stderr i
 	if printJSON {
 		return writeJSON(stdout, stderr, res)
 	}
-
-	if len(res.Entries) == 0 {
-		fmt.Fprintf(stdout, "No matching cache entries to remove in %s\n", res.CacheDir)
-		return 0
-	}
-
-	if res.DryRun {
-		fmt.Fprintf(stdout, "Would remove %d entry(ies) (%s) from %s:\n", len(res.Entries), imgbuild.FormatBytes(res.RemovedBytes), res.CacheDir)
-		for _, e := range res.Entries {
-			fmt.Fprintf(stdout, "  %s (%s)\n", e.EntryID(), imgbuild.FormatBytes(e.SizeBytes))
-		}
-		return 0
-	}
-
-	fmt.Fprintln(stdout, outStyle.Success(fmt.Sprintf("Removed %d entry(ies) (%s) from %s", len(res.Entries), imgbuild.FormatBytes(res.RemovedBytes), res.CacheDir)))
+	renderCacheClear(stdout, outStyle, res)
 	return 0
 }

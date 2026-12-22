@@ -3,13 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	imgbuild "github.com/bcomnes/imgbuild/pkg"
+	"github.com/bcomnes/imgbuild/pkg/cache"
 )
 
 func seedCLITestCache(t *testing.T) string {
@@ -39,6 +40,149 @@ func seedCLITestCache(t *testing.T) string {
 	write("apk-cache/v3.25/aarch64/main/APKINDEX.tar.gz.meta.json", `{"etag":"\"e1\"","fetched_at":"2026-01-01T00:00:00Z"}`, now.Add(-5*time.Hour))
 	write("unrelated.txt", "do not delete", now)
 	return dir
+}
+
+func TestFormatBytes(t *testing.T) {
+	tests := []struct {
+		input int64
+		want  string
+	}{
+		{0, "0 B"},
+		{1, "1 B"},
+		{512, "512 B"},
+		{1023, "1023 B"},
+		{1024, "1.0 KiB"},
+		{1536, "1.5 KiB"},
+		{1024 * 1024, "1.0 MiB"},
+		{1024 * 1024 * 1024, "1.0 GiB"},
+		{3 * 1024 * 1024 * 1024 * 1024, "3.0 TiB"},
+		{-1, "-1 B"},
+		{-512, "-512 B"},
+		{-1024, "-1.0 KiB"},
+		{-1536, "-1.5 KiB"},
+		{math.MinInt64, "-8.0 EiB"},
+		{math.MaxInt64, "8.0 EiB"},
+	}
+
+	for _, tc := range tests {
+		if got := formatBytes(tc.input); got != tc.want {
+			t.Errorf("formatBytes(%d) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestParseCacheSortFieldAndDuration(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want cacheSortField
+	}{
+		{"", cacheSortCategory},
+		{"category", cacheSortCategory},
+		{"NAME", cacheSortName},
+		{"size", cacheSortSize},
+		{"modified", cacheSortModified},
+	} {
+		got, err := parseCacheSortField(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("parseCacheSortField(%q) = (%q, %v), want %q", tc.in, got, err, tc.want)
+		}
+	}
+	if _, err := parseCacheSortField("oldest"); err == nil {
+		t.Error("expected error for unknown sort field")
+	}
+
+	for _, tc := range []struct {
+		in   string
+		want time.Duration
+	}{
+		{"500ms", 500 * time.Millisecond},
+		{"30s", 30 * time.Second},
+		{"2h", 2 * time.Hour},
+		{"1d", 24 * time.Hour},
+		{"1.5d", 36 * time.Hour},
+		{"2w", 14 * 24 * time.Hour},
+		{"1w2d12h", 9*24*time.Hour + 12*time.Hour},
+		{"+1h30m", 90 * time.Minute},
+		{"100µs", 100 * time.Microsecond},
+		{"100μs", 100 * time.Microsecond},
+		{"100us", 100 * time.Microsecond},
+		{"100ns", 100 * time.Nanosecond},
+	} {
+		got, err := parseCacheDuration(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("parseCacheDuration(%q) = (%v, %v), want %v", tc.in, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "   ", "0s", "-1h", "+", "10", "5y", "1.2.3d", "99999999w", "d"} {
+		if got, err := parseCacheDuration(bad); err == nil {
+			t.Errorf("parseCacheDuration(%q) = %v, expected error", bad, got)
+		}
+	}
+}
+
+func TestSortCacheEntries(t *testing.T) {
+	base := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	makeEntries := func() []cache.Entry {
+		return []cache.Entry{
+			{Category: cache.CategoryVM, Name: "b", SizeBytes: 50, ModTime: base.Add(-1 * time.Hour)},
+			{Category: cache.CategoryImages, Name: "c", SizeBytes: 100, ModTime: base.Add(-3 * time.Hour)},
+			{Category: cache.CategoryAPK, Name: "a", SizeBytes: 10, ModTime: base},
+		}
+	}
+
+	bySize := makeEntries()
+	sortCacheEntries(bySize, cacheSortSize)
+	if bySize[0].Name != "c" || bySize[2].Name != "a" {
+		t.Fatalf("sort by size unexpected order: %+v", bySize)
+	}
+
+	byMod := makeEntries()
+	sortCacheEntries(byMod, cacheSortModified)
+	if byMod[0].Name != "a" || byMod[2].Name != "c" {
+		t.Fatalf("sort by modified unexpected order: %+v", byMod)
+	}
+
+	byName := makeEntries()
+	sortCacheEntries(byName, cacheSortName)
+	if byName[0].Name != "a" || byName[2].Name != "c" {
+		t.Fatalf("sort by name unexpected order: %+v", byName)
+	}
+
+	byCat := makeEntries()
+	sortCacheEntries(byCat, cacheSortCategory)
+	if byCat[0].Category != cache.CategoryImages || byCat[2].Category != cache.CategoryAPK {
+		t.Fatalf("sort by category unexpected order: %+v", byCat)
+	}
+}
+
+func TestResolveCacheDirWithSource(t *testing.T) {
+	override := t.TempDir()
+	got, src, _, err := resolveCacheDirWithSource(override)
+	if err != nil {
+		t.Fatalf("override error: %v", err)
+	}
+	if got != override || src != "flag" {
+		t.Fatalf("got (%q, %q), want (%q, flag)", got, src, override)
+	}
+
+	envDir := t.TempDir()
+	t.Setenv("IMGBUILD_CACHE_DIR", envDir)
+	got, src, envVar, err := resolveCacheDirWithSource("")
+	if err != nil {
+		t.Fatalf("env error: %v", err)
+	}
+	if got != envDir || src != "env" || envVar != envDir {
+		t.Fatalf("got (%q, %q, %q), want (%q, env, %q)", got, src, envVar, envDir, envDir)
+	}
+
+	t.Setenv("IMGBUILD_CACHE_DIR", "")
+	got, src, envVar, err = resolveCacheDirWithSource("")
+	if err != nil {
+		t.Fatalf("default error: %v", err)
+	}
+	if src != "default" || envVar != "" || !strings.HasSuffix(got, "imgbuild") {
+		t.Fatalf("got (%q, %q, %q), want default ending in imgbuild", got, src, envVar)
+	}
 }
 
 func TestRunCacheCommandErrorsAndHelp(t *testing.T) {
@@ -98,12 +242,12 @@ func TestRunCacheDirInfoStatsList(t *testing.T) {
 		if code := run([]string{"cache", "info", "-cache-dir", cacheDir, "-json"}, &out, &errOut); code != 0 {
 			t.Fatalf("exit=%d stderr=%q", code, errOut.String())
 		}
-		var info imgbuild.CacheInfo
+		var info cacheInfoJSON
 		if err := json.Unmarshal(out.Bytes(), &info); err != nil {
 			t.Fatalf("invalid json: %v\n%s", err, out.String())
 		}
-		if info.TotalEntries != 6 {
-			t.Fatalf("TotalEntries = %d, want 6", info.TotalEntries)
+		if info.TotalEntries != 6 || info.Source != "flag" || info.Categories[0].Description == "" {
+			t.Fatalf("unexpected info json: %+v", info)
 		}
 	})
 
@@ -122,12 +266,12 @@ func TestRunCacheDirInfoStatsList(t *testing.T) {
 		if code := run([]string{"cache", "-cache-dir", cacheDir, "stats", "-type", "images,vm", "-type", "apk", "-json"}, &out, &errOut); code != 0 {
 			t.Fatalf("exit=%d stderr=%q", code, errOut.String())
 		}
-		var info imgbuild.CacheInfo
-		if err := json.Unmarshal(out.Bytes(), &info); err != nil {
+		var st cache.Stats
+		if err := json.Unmarshal(out.Bytes(), &st); err != nil {
 			t.Fatalf("invalid json: %v", err)
 		}
-		if len(info.Categories) != 3 {
-			t.Fatalf("got %d categories, want 3", len(info.Categories))
+		if len(st.Categories) != 3 {
+			t.Fatalf("got %d categories, want 3", len(st.Categories))
 		}
 
 		out.Reset()
@@ -152,12 +296,7 @@ func TestRunCacheDirInfoStatsList(t *testing.T) {
 		if code := run([]string{"cache", "list", "-cache-dir", cacheDir, "-type", "images", "-json"}, &out, &errOut); code != 0 {
 			t.Fatalf("exit=%d stderr=%q", code, errOut.String())
 		}
-		var parsed struct {
-			CacheDir   string                `json:"cache_dir"`
-			Count      int                   `json:"count"`
-			TotalBytes int64                 `json:"total_bytes"`
-			Entries    []imgbuild.CacheEntry `json:"entries"`
-		}
+		var parsed cacheListJSON
 		if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
 			t.Fatalf("invalid json: %v", err)
 		}
@@ -182,7 +321,7 @@ func TestRunCacheClearAndCompletions(t *testing.T) {
 	if code := run([]string{"cache", "clear", "-cache-dir", cacheDir, "-older-than", "7d", "-json"}, &out, &errOut); code != 0 {
 		t.Fatalf("clear older-than exit=%d stderr=%q", code, errOut.String())
 	}
-	var res imgbuild.CacheClearResult
+	var res cache.ClearResult
 	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
 		t.Fatalf("invalid json: %v", err)
 	}
