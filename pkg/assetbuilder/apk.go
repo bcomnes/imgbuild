@@ -83,6 +83,52 @@ type FetchAPKIndexOptions struct {
 	nowFn func() time.Time
 }
 
+// AlpineRepo configures Alpine Linux repository access, RSA signature verification,
+// caching, and logging. It is embedded by BuildOptions and pkg/keysync.Options.
+type AlpineRepo struct {
+	// AlpineMirror overrides DefaultAlpineMirror.
+	AlpineMirror string
+	// AlpineVersion overrides DefaultAlpineVersion.
+	AlpineVersion string
+	// CacheDir optionally caches downloaded Alpine .apk packages and APKINDEX files across runs.
+	CacheDir string
+	// APKIndexKeys optionally overrides DefaultAlpineKeys for RSA signature verification.
+	APKIndexKeys map[string]*rsa.PublicKey
+	// APKIndexTTL optionally overrides DefaultAPKIndexTTL for cached APKINDEX revalidation.
+	APKIndexTTL time.Duration
+	// HTTPClient optionally overrides http.DefaultClient.
+	HTTPClient *http.Client
+	// Log receives progress messages and cache revalidation warnings.
+	Log io.Writer
+}
+
+// EffectiveMirror returns r.AlpineMirror or DefaultAlpineMirror when unset.
+func (r AlpineRepo) EffectiveMirror() string {
+	return cmp.Or(r.AlpineMirror, DefaultAlpineMirror)
+}
+
+// EffectiveVersion returns r.AlpineVersion or DefaultAlpineVersion when unset.
+func (r AlpineRepo) EffectiveVersion() string {
+	return cmp.Or(r.AlpineVersion, DefaultAlpineVersion)
+}
+
+// FetchIndex downloads, verifies, caches, and parses APKINDEX.tar.gz for alpineArch and repos.
+func (r AlpineRepo) FetchIndex(ctx context.Context, alpineArch string, repos []string, forceRevalidate bool) (*APKIndex, error) {
+	return FetchAPKIndexWithOptions(ctx, r.EffectiveMirror(), r.EffectiveVersion(), alpineArch, repos, FetchAPKIndexOptions{
+		HTTPClient:      r.HTTPClient,
+		CacheDir:        r.CacheDir,
+		Keys:            r.APKIndexKeys,
+		TTL:             r.APKIndexTTL,
+		ForceRevalidate: forceRevalidate,
+		Log:             r.Log,
+	})
+}
+
+// DownloadAPK downloads, verifies, and caches pkg for alpineArch from r.
+func (r AlpineRepo) DownloadAPK(ctx context.Context, alpineArch string, pkg APKPackage) ([]byte, error) {
+	return DownloadAPK(ctx, r.HTTPClient, r.EffectiveMirror(), r.EffectiveVersion(), alpineArch, pkg, r.CacheDir)
+}
+
 type apkIndexCacheMeta struct {
 	ETag         string    `json:"etag,omitempty"`
 	LastModified string    `json:"last_modified,omitempty"`

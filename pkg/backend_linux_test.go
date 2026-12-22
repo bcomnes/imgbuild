@@ -152,8 +152,10 @@ func TestLinuxVMBackendCustomizeStatusAndCleanup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var capturedStageDir string
 			b := &LinuxVMBackend{
-				KernelPath:     fakeKernel,
-				InitramfsPath:  fakeInitrd,
+				VMConfig: VMConfig{
+					KernelPath:    fakeKernel,
+					InitramfsPath: fakeInitrd,
+				},
 				kvmPath:        fakeKVM,
 				runnerOverride: fakeRunner,
 				supervisor: mockSupervisor{

@@ -17,6 +17,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
 // DownloadOptions configures base image fetching and caching.
@@ -214,6 +216,15 @@ func newHasher(algo string) (hash.Hash, error) {
 
 // HashFile computes the hex digest of path using algo ("sha256", "sha512", or "md5").
 func HashFile(path, algo string) (string, error) {
+	return HashFileContext(context.Background(), path, algo)
+}
+
+// HashFileContext computes the hex digest of path using algo ("sha256", "sha512", or "md5"),
+// aborting promptly if ctx is cancelled.
+func HashFileContext(ctx context.Context, path, algo string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	h, err := newHasher(algo)
 	if err != nil {
 		return "", err
@@ -223,7 +234,7 @@ func HashFile(path, algo string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, fsutil.ContextReader(ctx, f)); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -337,8 +348,11 @@ func FetchSource(ctx context.Context, src SourceConfig, baseDir string, opts Dow
 				continue
 			}
 			if spec.Algo != "" {
-				got, err := HashFile(localPath, spec.Algo)
+				got, err := HashFileContext(ctx, localPath, spec.Algo)
 				if err != nil {
+					if ctx.Err() != nil {
+						return "", ctx.Err()
+					}
 					errs = append(errs, fmt.Errorf("%s: %w", localPath, err))
 					continue
 				}
@@ -384,10 +398,13 @@ func downloadCachedHTTP(ctx context.Context, rawURL, filename string, spec Check
 			logf(log, "Using cached image: %s\n", targetPath)
 			return targetPath, nil
 		}
-		got, err := HashFile(targetPath, spec.Algo)
+		got, err := HashFileContext(ctx, targetPath, spec.Algo)
 		if err == nil && got == spec.Digest {
 			logf(log, "Using verified cached image: %s\n", targetPath)
 			return targetPath, nil
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
 		}
 		logf(log, "Cached image checksum mismatch; removing %s and re-downloading\n", targetPath)
 		_ = os.Remove(targetPath)

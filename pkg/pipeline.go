@@ -14,13 +14,10 @@ import (
 // both the native Linux backend (with loopback devices) and the microVM guest
 // (operating directly on /dev/vda).
 type LinuxPipelineOptions struct {
-	// ImagePath is the raw image file path on Linux native mode (empty when using DirectDevice).
-	ImagePath string
+	CustomizeInput
 	// DirectDevice, when non-empty, operates directly on an existing kernel block device (e.g. /dev/vda)
 	// instead of attaching ImagePath with losetup.
 	DirectDevice string
-	// SourceArchivePath is the rootfs archive path used when cfg.Image.Method == "new".
-	SourceArchivePath string
 	// GrowApplied reports whether the host grew the raw image before booting the microVM
 	// so DirectDevice mode knows to expand the configured partition and filesystem.
 	GrowApplied bool
@@ -146,11 +143,11 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 			dev, err = AttachLoopback(ctx, runner, opts.ImagePath, probePartNumber, opts.Stdout)
 			return err
 		},
-		Cleanup: func() error {
+		Cleanup: func(cleanupCtx context.Context) error {
 			if dev == nil {
 				return nil
 			}
-			return dev.Detach(context.Background())
+			return dev.Detach(cleanupCtx)
 		},
 	})
 
@@ -192,12 +189,12 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 			mountedParts, err = MountPartitions(ctx, runner, dev, cfg.Image.Partitions, rootDir, opts.Stdout)
 			return err
 		},
-		Cleanup: func() error {
+		Cleanup: func(cleanupCtx context.Context) error {
 			rmRoot := ""
 			if removeRootDir {
 				rmRoot = rootDir
 			}
-			return UnmountPartitions(context.Background(), runner, mountedParts, rmRoot, opts.Stdout)
+			return UnmountPartitions(cleanupCtx, runner, mountedParts, rmRoot, opts.Stdout)
 		},
 	})
 
@@ -231,8 +228,8 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 		Run: func(ctx context.Context) error {
 			return MountChroot(ctx, runner, rootDir, cfg.Chroot.Mounts, opts.Stdout)
 		},
-		Cleanup: func() error {
-			return UnmountChroot(context.Background(), runner, rootDir, cfg.Chroot.Mounts, opts.procMountsPath, opts.Stdout)
+		Cleanup: func(cleanupCtx context.Context) error {
+			return UnmountChroot(cleanupCtx, runner, rootDir, cfg.Chroot.Mounts, opts.procMountsPath, opts.Stdout)
 		},
 	})
 
@@ -245,7 +242,7 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 				resolvCleanup, err = SetupChrootResolvConf(rootDir, opts.Stdout)
 				return err
 			},
-			Cleanup: func() error {
+			Cleanup: func(_ context.Context) error {
 				if resolvCleanup != nil {
 					return resolvCleanup()
 				}
@@ -266,7 +263,7 @@ func RunLinuxPipeline(ctx context.Context, cfg *Config, opts LinuxPipelineOption
 			emulCleanup, err = SetupEmulation(ctx, qemuCfg, rootDir, hostArch, opts.binfmtDir, opts.CacheDir, opts.EmulationProvider, opts.Stdout)
 			return err
 		},
-		Cleanup: func() error {
+		Cleanup: func(_ context.Context) error {
 			if emulCleanup != nil {
 				return emulCleanup()
 			}

@@ -141,12 +141,20 @@ func attachLoopbackWithProbe(
 	}
 
 	if !found {
+		if err := ctx.Err(); err != nil {
+			detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCleanupTimeout)
+			_ = dev.Detach(detachCtx)
+			cancel()
+			return nil, err
+		}
 		logf(log, "Partition node %s not found; falling back to kpartx\n", probeNode)
 		if _, err := runner.Run(ctx, CmdSpec{
 			Name: "kpartx",
 			Args: []string{"-av", loopDev},
 		}); err != nil {
-			_ = dev.Detach(context.Background())
+			detachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCleanupTimeout)
+			_ = dev.Detach(detachCtx)
+			cancel()
 			return nil, fmt.Errorf("kpartx map %s: %w", loopDev, err)
 		}
 		settleUdev(ctx, runner)

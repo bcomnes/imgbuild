@@ -3,14 +3,11 @@ package assetbuilder
 import (
 	"archive/tar"
 	"bytes"
-	"cmp"
 	"compress/gzip"
 	"context"
-	"crypto/rsa"
 	"encoding/binary"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path"
@@ -25,6 +22,7 @@ import (
 
 // BuildOptions configures pure-Go embedded asset generation.
 type BuildOptions struct {
+	AlpineRepo
 	// RepoRoot is the imgbuild repository root containing go.mod and vm/init.
 	// Optional when GuestBinary and InitScript are provided directly.
 	RepoRoot string
@@ -32,12 +30,6 @@ type BuildOptions struct {
 	Arch string
 	// OutputDir is the destination directory for generated files.
 	OutputDir string
-	// CacheDir optionally caches downloaded Alpine .apk packages and APKINDEX files across runs.
-	CacheDir string
-	// AlpineMirror overrides DefaultAlpineMirror.
-	AlpineMirror string
-	// AlpineVersion overrides DefaultAlpineVersion.
-	AlpineVersion string
 	// GuestBinary optionally provides the prebuilt Linux imgbuild guest binary,
 	// skipping go cross-compilation when non-empty.
 	GuestBinary []byte
@@ -45,37 +37,21 @@ type BuildOptions struct {
 	InitScript []byte
 	// Index optionally provides an already-fetched verified APKIndex to avoid redundant fetches.
 	Index *APKIndex
-	// APKIndexKeys optionally overrides DefaultAlpineKeys for RSA signature verification.
-	APKIndexKeys map[string]*rsa.PublicKey
-	// APKIndexTTL optionally overrides DefaultAPKIndexTTL for cached APKINDEX revalidation.
-	APKIndexTTL time.Duration
-	// HTTPClient optionally overrides the HTTP client.
-	HTTPClient *http.Client
-	// Log receives progress messages.
-	Log io.Writer
 }
 
-func (o *BuildOptions) defaults() (mirror, version, alpineArch string, err error) {
-	mirror = cmp.Or(o.AlpineMirror, DefaultAlpineMirror)
-	version = cmp.Or(o.AlpineVersion, DefaultAlpineVersion)
+func (o *BuildOptions) defaults() (version, alpineArch string, err error) {
 	alpineArch, err = arch.GoToAlpine(o.Arch)
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
-	return mirror, version, alpineArch, nil
+	return o.EffectiveVersion(), alpineArch, nil
 }
 
-func (o *BuildOptions) fetchIndex(ctx context.Context, mirror, version, alpineArch string) (*APKIndex, error) {
+func (o *BuildOptions) fetchIndex(ctx context.Context, alpineArch string) (*APKIndex, error) {
 	if o.Index != nil {
 		return o.Index, nil
 	}
-	return FetchAPKIndexWithOptions(ctx, mirror, version, alpineArch, []string{"main", "community"}, FetchAPKIndexOptions{
-		HTTPClient: o.HTTPClient,
-		CacheDir:   o.CacheDir,
-		Keys:       o.APKIndexKeys,
-		TTL:        o.APKIndexTTL,
-		Log:        o.Log,
-	})
+	return o.FetchIndex(ctx, alpineArch, []string{"main", "community"}, false)
 }
 
 func qemuPackagesForHostArch(goArch string) []string {
@@ -90,7 +66,7 @@ func qemuPackagesForHostArch(goArch string) []string {
 // On arm64, vmlinuz is stored as a gzip-compressed raw ARM64 Linux Image (unwrapped from EFI zboot)
 // so embedded binaries stay compact and vmassets.Materialize can decompress it cleanly on disk.
 func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
-	mirror, version, alpineArch, err := opts.defaults()
+	version, alpineArch, err := opts.defaults()
 	if err != nil {
 		return err
 	}
@@ -126,7 +102,7 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 
 	// 3. Fetch verified Alpine APKINDEX and resolve dependencies.
 	logf(opts.Log, "Fetching Alpine %s APKINDEX (%s)\n", version, alpineArch)
-	idx, err := opts.fetchIndex(ctx, mirror, version, alpineArch)
+	idx, err := opts.fetchIndex(ctx, alpineArch)
 	if err != nil {
 		return err
 	}
@@ -174,8 +150,11 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 		target string
 	}
 	for _, pkg := range pkgs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		logf(opts.Log, "  downloading %s (%s)\n", pkg.Filename(), pkg.Repo)
-		apkData, err := DownloadAPK(ctx, opts.HTTPClient, mirror, version, alpineArch, pkg, opts.CacheDir)
+		apkData, err := opts.DownloadAPK(ctx, alpineArch, pkg)
 		if err != nil {
 			return err
 		}
@@ -291,7 +270,7 @@ esac
 // BuildQemuBundle downloads Alpine static QEMU user-mode binaries for host opts.Arch
 // and writes gzip-compressed qemu-*-static.gz files into opts.OutputDir without Docker.
 func BuildQemuBundle(ctx context.Context, opts BuildOptions) error {
-	mirror, version, alpineArch, err := opts.defaults()
+	version, alpineArch, err := opts.defaults()
 	if err != nil {
 		return err
 	}
@@ -300,7 +279,7 @@ func BuildQemuBundle(ctx context.Context, opts BuildOptions) error {
 	}
 
 	logf(opts.Log, "Building QEMU bundle for linux/%s (%s %s)\n", opts.Arch, version, alpineArch)
-	idx, err := opts.fetchIndex(ctx, mirror, version, alpineArch)
+	idx, err := opts.fetchIndex(ctx, alpineArch)
 	if err != nil {
 		return err
 	}
@@ -310,12 +289,15 @@ func BuildQemuBundle(ctx context.Context, opts BuildOptions) error {
 	}
 
 	for _, pkgName := range qemuPackagesForHostArch(opts.Arch) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		pkg, ok := idx.ByName[pkgName]
 		if !ok {
 			return fmt.Errorf("package %q not found in Alpine %s (%s)", pkgName, version, alpineArch)
 		}
 		logf(opts.Log, "  downloading %s (%s)\n", pkg.Filename(), pkg.Repo)
-		apkData, err := DownloadAPK(ctx, opts.HTTPClient, mirror, version, alpineArch, pkg, opts.CacheDir)
+		apkData, err := opts.DownloadAPK(ctx, alpineArch, pkg)
 		if err != nil {
 			return err
 		}
@@ -349,7 +331,7 @@ func BuildQemuBundle(ctx context.Context, opts BuildOptions) error {
 // packing them into qemu-system.tar.zst inside opts.OutputDir for distro-independent
 // execution via ld-musl --library-path.
 func BuildQemuSystemBundle(ctx context.Context, opts BuildOptions) error {
-	mirror, version, alpineArch, err := opts.defaults()
+	version, alpineArch, err := opts.defaults()
 	if err != nil {
 		return err
 	}
@@ -362,7 +344,7 @@ func BuildQemuSystemBundle(ctx context.Context, opts BuildOptions) error {
 	}
 
 	logf(opts.Log, "Building QEMU system runner bundle for linux/%s (%s %s)\n", opts.Arch, version, alpineArch)
-	idx, err := opts.fetchIndex(ctx, mirror, version, alpineArch)
+	idx, err := opts.fetchIndex(ctx, alpineArch)
 	if err != nil {
 		return err
 	}
@@ -416,8 +398,11 @@ func BuildQemuSystemBundle(ctx context.Context, opts BuildOptions) error {
 	}
 
 	for _, pkg := range pkgs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		logf(opts.Log, "  downloading %s (%s)\n", pkg.Filename(), pkg.Repo)
-		apkData, err := DownloadAPK(ctx, opts.HTTPClient, mirror, version, alpineArch, pkg, opts.CacheDir)
+		apkData, err := opts.DownloadAPK(ctx, alpineArch, pkg)
 		if err != nil {
 			return err
 		}

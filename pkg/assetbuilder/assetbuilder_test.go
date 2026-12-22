@@ -510,12 +510,14 @@ func TestBuildQemuSystemBundle(t *testing.T) {
 
 	outDir := t.TempDir()
 	err = BuildQemuSystemBundle(context.Background(), BuildOptions{
-		Arch:         "amd64",
-		OutputDir:    outDir,
-		CacheDir:     t.TempDir(),
-		AlpineMirror: "https://mirror.test",
-		APKIndexKeys: keys,
-		HTTPClient:   client,
+		AlpineRepo: AlpineRepo{
+			CacheDir:     t.TempDir(),
+			AlpineMirror: "https://mirror.test",
+			APKIndexKeys: keys,
+			HTTPClient:   client,
+		},
+		Arch:      "amd64",
+		OutputDir: outDir,
 	})
 	if err != nil {
 		t.Fatalf("BuildQemuSystemBundle failed: %v", err)

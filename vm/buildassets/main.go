@@ -7,7 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 
 	"github.com/bcomnes/imgbuild/pkg/assetbuilder"
 	"github.com/bcomnes/imgbuild/pkg/keysync"
@@ -36,16 +38,20 @@ func main() {
 		}
 	}
 
-	opts := assetbuilder.BuildOptions{
-		RepoRoot:      *repoRoot,
-		Arch:          *arch,
-		OutputDir:     *outDir,
+	repo := assetbuilder.AlpineRepo{
 		CacheDir:      *cacheDir,
 		AlpineVersion: *alpineVersion,
 		Log:           os.Stdout,
 	}
+	opts := assetbuilder.BuildOptions{
+		AlpineRepo: repo,
+		RepoRoot:   *repoRoot,
+		Arch:       *arch,
+		OutputDir:  *outDir,
+	}
 
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 	var err error
 	switch *target {
 	case "vm":
@@ -55,9 +61,13 @@ func main() {
 	case "qemu-system":
 		err = assetbuilder.BuildQemuSystemBundle(ctx, opts)
 	case "sync-keys":
+		syncOpts := keysync.Options{
+			AlpineRepo: repo,
+			RepoRoot:   *repoRoot,
+		}
 		var changed bool
 		if *checkOnly {
-			changed, err = keysync.CheckAlpineKeys(ctx, opts, *outDir)
+			changed, err = keysync.CheckAlpineKeys(ctx, syncOpts, *outDir)
 			if err == nil {
 				if changed {
 					fmt.Println("Static Alpine signing keys or provenance have updates available")
@@ -66,7 +76,7 @@ func main() {
 				fmt.Println("Static Alpine signing keys are up to date")
 			}
 		} else {
-			changed, err = keysync.SyncAlpineKeys(ctx, opts, *outDir)
+			changed, err = keysync.SyncAlpineKeys(ctx, syncOpts, *outDir)
 			if err == nil {
 				if changed {
 					fmt.Println("Updated static Alpine signing keys and provenance")

@@ -74,12 +74,14 @@ func TestSyncAlpineKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opts := assetbuilder.BuildOptions{
-		AlpineMirror:  "https://mirror.test",
-		AlpineVersion: "v3.26",
-		CacheDir:      t.TempDir(),
-		APKIndexKeys:  keys,
-		HTTPClient:    client,
+	opts := Options{
+		AlpineRepo: assetbuilder.AlpineRepo{
+			AlpineMirror:  "https://mirror.test",
+			AlpineVersion: "v3.26",
+			CacheDir:      t.TempDir(),
+			APKIndexKeys:  keys,
+			HTTPClient:    client,
+		},
 	}
 
 	pending, err := CheckAlpineKeys(context.Background(), opts, dstDir)

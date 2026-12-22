@@ -3,7 +3,6 @@
 package imgbuild
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,20 +12,12 @@ import (
 	"sync"
 
 	"github.com/Code-Hex/vz/v3"
-	"github.com/bcomnes/imgbuild/pkg/vmbundle"
 )
 
 // DarwinBackend customizes Linux disk images on macOS using a self-contained
 // ephemeral Linux microVM powered by Apple Virtualization.framework.
 type DarwinBackend struct {
-	// CPUs sets the vCPU count for the microVM (defaults to 2-4 based on host cores).
-	CPUs uint
-	// MemoryBytes sets the microVM RAM size in bytes (defaults to 2 GiB).
-	MemoryBytes uint64
-	// KernelPath optionally overrides the embedded Linux kernel path.
-	KernelPath string
-	// InitramfsPath optionally overrides the embedded Linux initramfs path.
-	InitramfsPath string
+	VMConfig
 }
 
 func defaultBackend() Backend {
@@ -47,10 +38,7 @@ func resolvePlatformBackend(name string) (Backend, error) {
 // Preflight verifies host architecture support and VM kernel/initramfs override paths
 // before downloading or modifying any disk image.
 func (b *DarwinBackend) Preflight(_ context.Context, _ *Config, opts BuildOptions) error {
-	if err := validateVMArch(runtime.GOARCH); err != nil {
-		return err
-	}
-	return vmbundle.ValidateOverridePaths(cmp.Or(opts.VMKernel, b.KernelPath), cmp.Or(opts.VMInitramfs, b.InitramfsPath))
+	return b.VMConfig.preflight(runtime.GOARCH, opts)
 }
 
 // Customize boots an ephemeral Linux microVM with input.ImagePath attached as /dev/vda,
@@ -66,15 +54,7 @@ func (b *DarwinBackend) Customize(ctx context.Context, cfg *Config, input Custom
 		return err
 	}
 
-	kernelPath, initramfsPath, err := vmbundle.ResolveVMAssets(
-		ctx,
-		cacheDir,
-		runtime.GOARCH,
-		cmp.Or(opts.VMKernel, b.KernelPath),
-		cmp.Or(opts.VMInitramfs, b.InitramfsPath),
-		opts.HTTPClient,
-		opts.Stdout,
-	)
+	kernelPath, initramfsPath, err := b.VMConfig.resolveAssets(ctx, cacheDir, runtime.GOARCH, opts)
 	if err != nil {
 		return err
 	}
@@ -107,7 +87,7 @@ func (b *DarwinBackend) runMicroVM(ctx context.Context, kernelPath, initramfsPat
 		return fmt.Errorf("create Linux boot loader: %w", err)
 	}
 
-	vmCfg, err := vz.NewVirtualMachineConfiguration(bootLoader, defaultVMCPUs(b.CPUs), defaultVMMemory(b.MemoryBytes))
+	vmCfg, err := vz.NewVirtualMachineConfiguration(bootLoader, b.effectiveCPUs(), b.effectiveMemoryBytes())
 	if err != nil {
 		return fmt.Errorf("create VM configuration: %w", err)
 	}

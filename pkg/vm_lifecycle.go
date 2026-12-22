@@ -2,6 +2,7 @@ package imgbuild
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,19 +11,50 @@ import (
 
 	"github.com/bcomnes/imgbuild/pkg/fsutil"
 	"github.com/bcomnes/imgbuild/pkg/termstyle"
+	"github.com/bcomnes/imgbuild/pkg/vmbundle"
 )
 
 const defaultVMMemoryBytes = 2 * 1024 * 1024 * 1024 // 2 GiB
 
-func defaultVMCPUs(configured uint) uint {
-	if configured > 0 {
-		return configured
+// VMConfig configures CPU, memory, and optional kernel/initramfs overrides shared
+// by the macOS and Linux microVM backends.
+type VMConfig struct {
+	// CPUs sets the vCPU count for the microVM (defaults to 2-4 based on host cores).
+	CPUs uint
+	// MemoryBytes sets the microVM RAM size in bytes (defaults to 2 GiB).
+	MemoryBytes uint64
+	// KernelPath optionally overrides the embedded/cached Linux kernel path.
+	KernelPath string
+	// InitramfsPath optionally overrides the embedded/cached Linux initramfs path.
+	InitramfsPath string
+}
+
+func (c VMConfig) effectiveCPUs() uint {
+	if c.CPUs > 0 {
+		return c.CPUs
 	}
 	return uint(min(max(runtime.NumCPU()/2, 2), 4))
 }
 
-func defaultVMMemory(configured uint64) uint64 {
-	return cmp.Or(configured, uint64(defaultVMMemoryBytes))
+func (c VMConfig) effectiveMemoryBytes() uint64 {
+	return cmp.Or(c.MemoryBytes, uint64(defaultVMMemoryBytes))
+}
+
+func (c VMConfig) effectiveOverrides(opts BuildOptions) (kernelPath, initramfsPath string) {
+	return cmp.Or(opts.VMKernel, c.KernelPath), cmp.Or(opts.VMInitramfs, c.InitramfsPath)
+}
+
+func (c VMConfig) preflight(goArch string, opts BuildOptions) error {
+	if err := validateVMArch(goArch); err != nil {
+		return err
+	}
+	kernelPath, initramfsPath := c.effectiveOverrides(opts)
+	return vmbundle.ValidateOverridePaths(kernelPath, initramfsPath)
+}
+
+func (c VMConfig) resolveAssets(ctx context.Context, cacheDir, goArch string, opts BuildOptions) (kernelPath, initramfsPath string, err error) {
+	kernelOverride, initramfsOverride := c.effectiveOverrides(opts)
+	return vmbundle.ResolveVMAssets(ctx, cacheDir, goArch, kernelOverride, initramfsOverride, opts.HTTPClient, opts.Stdout)
 }
 
 func validateVMArch(goArch string) error {

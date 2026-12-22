@@ -4,12 +4,35 @@ package fsutil
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+// Read implements io.Reader, checking ctx.Err() before delegating to the underlying reader.
+func (cr *contextReader) Read(p []byte) (int, error) {
+	if err := cr.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return cr.r.Read(p)
+}
+
+// ContextReader wraps r so every Read checks ctx.Err() before reading,
+// allowing long-running io.Copy operations to abort promptly on cancellation.
+func ContextReader(ctx context.Context, r io.Reader) io.Reader {
+	if ctx == nil || ctx.Done() == nil {
+		return r
+	}
+	return &contextReader{ctx: ctx, r: r}
+}
 
 // WriteFileAtomic atomically writes data to dst with permissions mode,
 // creating parent directories as needed.
@@ -85,12 +108,21 @@ func CopyFile(src, dst string, mode os.FileMode) error {
 
 // CopyFileAtomic atomically copies src to dst with permissions mode.
 func CopyFileAtomic(src, dst string, mode os.FileMode) error {
+	return CopyFileAtomicContext(context.Background(), src, dst, mode)
+}
+
+// CopyFileAtomicContext atomically copies src to dst with permissions mode,
+// aborting promptly if ctx is cancelled.
+func CopyFileAtomicContext(ctx context.Context, src, dst string, mode os.FileMode) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	return WriteReaderAtomic(dst, in, mode)
+	return WriteReaderAtomic(dst, ContextReader(ctx, in), mode)
 }
 
 // CopyPathRecursive copies a regular file or directory tree from src to dst,

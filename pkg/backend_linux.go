@@ -82,8 +82,7 @@ func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, input Customi
 	}
 
 	return RunLinuxPipeline(ctx, cfg, LinuxPipelineOptions{
-		ImagePath:         input.ImagePath,
-		SourceArchivePath: input.SourceArchivePath,
+		CustomizeInput:    input,
 		CacheDir:          cacheDir,
 		NoQemu:            opts.NoQemu,
 		EmulationProvider: provider,

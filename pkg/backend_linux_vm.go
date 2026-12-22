@@ -32,14 +32,7 @@ type vmProcessSupervisor interface {
 // LinuxVMBackend customizes Linux disk images without root privileges by booting an
 // ephemeral KVM-backed Linux microVM using an embedded or cached Alpine QEMU runner.
 type LinuxVMBackend struct {
-	// CPUs sets the vCPU count for the microVM (defaults to 2-4 based on host cores).
-	CPUs uint
-	// MemoryBytes sets the microVM RAM size in bytes (defaults to 2 GiB).
-	MemoryBytes uint64
-	// KernelPath optionally overrides the embedded/cached Linux kernel path.
-	KernelPath string
-	// InitramfsPath optionally overrides the embedded/cached Linux initramfs path.
-	InitramfsPath string
+	VMConfig
 
 	kvmPath        string
 	supervisor     vmProcessSupervisor
@@ -50,10 +43,7 @@ type LinuxVMBackend struct {
 // Preflight verifies host architecture support, VM override paths, and /dev/kvm access
 // before downloading or modifying any disk image.
 func (b *LinuxVMBackend) Preflight(_ context.Context, _ *Config, opts BuildOptions) error {
-	if err := validateVMArch(runtime.GOARCH); err != nil {
-		return err
-	}
-	if err := vmbundle.ValidateOverridePaths(cmp.Or(opts.VMKernel, b.KernelPath), cmp.Or(opts.VMInitramfs, b.InitramfsPath)); err != nil {
+	if err := b.VMConfig.preflight(runtime.GOARCH, opts); err != nil {
 		return err
 	}
 	return checkKVMAccess(b.kvmPath, b.openKVM)
@@ -72,15 +62,7 @@ func (b *LinuxVMBackend) Customize(ctx context.Context, cfg *Config, input Custo
 		return err
 	}
 
-	kernelPath, initramfsPath, err := vmbundle.ResolveVMAssets(
-		ctx,
-		cacheDir,
-		runtime.GOARCH,
-		cmp.Or(opts.VMKernel, b.KernelPath),
-		cmp.Or(opts.VMInitramfs, b.InitramfsPath),
-		opts.HTTPClient,
-		opts.Stdout,
-	)
+	kernelPath, initramfsPath, err := b.VMConfig.resolveAssets(ctx, cacheDir, runtime.GOARCH, opts)
 	if err != nil {
 		return err
 	}
@@ -100,15 +82,17 @@ func (b *LinuxVMBackend) Customize(ctx context.Context, cfg *Config, input Custo
 	defer sess.Cleanup()
 
 	exe, args, err := buildQemuInvocation(qemuRunConfig{
-		Arch:          runtime.GOARCH,
-		CPUs:          b.CPUs,
-		MemoryBytes:   b.MemoryBytes,
-		KernelPath:    kernelPath,
-		InitramfsPath: initramfsPath,
-		ImagePath:     input.ImagePath,
-		StageDir:      sess.StageDir,
-		SourceDir:     sess.SourceDir,
-		Runner:        qemuRunner,
+		Arch: runtime.GOARCH,
+		VMConfig: VMConfig{
+			CPUs:          b.CPUs,
+			MemoryBytes:   b.MemoryBytes,
+			KernelPath:    kernelPath,
+			InitramfsPath: initramfsPath,
+		},
+		ImagePath: input.ImagePath,
+		StageDir:  sess.StageDir,
+		SourceDir: sess.SourceDir,
+		Runner:    qemuRunner,
 	})
 	if err != nil {
 		return err

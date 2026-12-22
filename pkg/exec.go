@@ -47,6 +47,7 @@ type OSCommandRunner struct{}
 // Run executes spec via exec.CommandContext.
 func (OSCommandRunner) Run(ctx context.Context, spec CmdSpec) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, spec.Name, spec.Args...)
+	configureCommandProcessGroup(cmd)
 	cmd.Dir = spec.Dir
 	if len(spec.Env) > 0 {
 		cmd.Env = spec.Env

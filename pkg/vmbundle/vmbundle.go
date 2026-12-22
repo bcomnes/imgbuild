@@ -120,12 +120,14 @@ func ResolveQemuSystemRunner(
 		defer os.RemoveAll(tmpDir)
 
 		if err := assetbuilder.BuildQemuSystemBundle(ctx, assetbuilder.BuildOptions{
-			Arch:       goArch,
-			OutputDir:  tmpDir,
-			CacheDir:   apkCacheDir,
-			Index:      idx,
-			HTTPClient: httpClient,
-			Log:        stdout,
+			AlpineRepo: assetbuilder.AlpineRepo{
+				CacheDir:   apkCacheDir,
+				HTTPClient: httpClient,
+				Log:        stdout,
+			},
+			Arch:      goArch,
+			OutputDir: tmpDir,
+			Index:     idx,
 		}); err != nil {
 			return nil, fmt.Errorf("auto-build QEMU runner bundle: %w", err)
 		}
@@ -202,15 +204,17 @@ func ensureAutoCachedVMBundle(
 		defer os.RemoveAll(tmpDir)
 
 		if err := assetbuilder.BuildVMBundle(ctx, assetbuilder.BuildOptions{
+			AlpineRepo: assetbuilder.AlpineRepo{
+				CacheDir:   apkCacheDir,
+				HTTPClient: httpClient,
+				Log:        stdout,
+			},
 			RepoRoot:    repoRoot,
 			Arch:        goArch,
 			OutputDir:   tmpDir,
-			CacheDir:    apkCacheDir,
 			GuestBinary: guestBin,
 			InitScript:  vm.InitScript,
 			Index:       idx,
-			HTTPClient:  httpClient,
-			Log:         stdout,
 		}); err != nil {
 			return "", "", fmt.Errorf("auto-build VM bundle: %w", err)
 		}

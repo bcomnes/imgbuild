@@ -124,6 +124,9 @@ func Build(ctx context.Context, cfg *Config, opts BuildOptions) (*BuildResult, e
 		backend = defaultBackend()
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := backend.Preflight(ctx, cfg, opts); err != nil {
 		return nil, err
 	}
@@ -135,6 +138,9 @@ func Build(ctx context.Context, cfg *Config, opts BuildOptions) (*BuildResult, e
 		Log:        opts.Stdout,
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
@@ -150,8 +156,14 @@ func Build(ctx context.Context, cfg *Config, opts BuildOptions) (*BuildResult, e
 			return nil, fmt.Errorf("extract base image: %w", err)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	if err := backend.Customize(ctx, cfg, customizeInput, opts); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 

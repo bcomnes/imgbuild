@@ -165,14 +165,14 @@ func RunGuest(ctx context.Context, jobPath string, opts GuestOptions) error {
 	}
 
 	runErr := RunLinuxPipeline(ctx, job.Config, LinuxPipelineOptions{
-		DirectDevice:      device,
-		SourceArchivePath: job.SourceArchive,
-		GrowApplied:       job.GrowApplied,
-		NoQemu:            job.NoQemu,
-		Color:             job.Color,
-		Runner:            opts.Runner,
-		Stdout:            opts.Stdout,
-		Stderr:            opts.Stderr,
+		CustomizeInput: CustomizeInput{SourceArchivePath: job.SourceArchive},
+		DirectDevice:   device,
+		GrowApplied:    job.GrowApplied,
+		NoQemu:         job.NoQemu,
+		Color:          job.Color,
+		Runner:         opts.Runner,
+		Stdout:         opts.Stdout,
+		Stderr:         opts.Stderr,
 	})
 
 	status := GuestStatus{OK: runErr == nil}

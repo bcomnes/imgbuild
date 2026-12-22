@@ -1,7 +1,10 @@
 package fsutil
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,5 +57,14 @@ func TestCleanArchivePath(t *testing.T) {
 		if got := CleanArchivePath(tc.in); got != tc.want {
 			t.Errorf("CleanArchivePath(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestContextReaderStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r := ContextReader(ctx, bytes.NewReader([]byte("payload")))
+	if _, err := io.ReadAll(r); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ContextReader error = %v, want context.Canceled", err)
 	}
 }

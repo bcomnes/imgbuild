@@ -20,6 +20,9 @@ import (
 // Supported built-in formats are raw .img/.raw, .qcow2, .gz, .zip, .xz, and .zst/.zstd.
 // When unarchiveCmd is provided, $ARCHIVE_PATH and $TMP_DIR are interpolated and executed.
 func ExtractImage(ctx context.Context, archivePath, destPath string, unarchiveCmd []string, runner CommandRunner, log io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return fmt.Errorf("create output directory: %w", err)
 	}
@@ -32,22 +35,22 @@ func ExtractImage(ctx context.Context, archivePath, destPath string, unarchiveCm
 	switch {
 	case strings.HasSuffix(lower, ".img") || strings.HasSuffix(lower, ".raw"):
 		logf(log, "Copying raw image %s -> %s\n", archivePath, destPath)
-		return fsutil.CopyFileAtomic(archivePath, destPath, 0o644)
+		return fsutil.CopyFileAtomicContext(ctx, archivePath, destPath, 0o644)
 	case strings.HasSuffix(lower, ".qcow2"):
 		logf(log, "Converting QCOW2 image %s -> %s\n", archivePath, destPath)
-		return ExtractQCOW2(archivePath, destPath)
+		return ExtractQCOW2Context(ctx, archivePath, destPath)
 	case strings.HasSuffix(lower, ".gz") && !strings.HasSuffix(lower, ".tar.gz"):
 		logf(log, "Decompressing gzip image %s -> %s\n", archivePath, destPath)
-		return extractGzip(archivePath, destPath)
+		return extractGzip(ctx, archivePath, destPath)
 	case strings.HasSuffix(lower, ".zip"):
 		logf(log, "Extracting zip image %s -> %s\n", archivePath, destPath)
-		return extractZip(archivePath, destPath)
+		return extractZip(ctx, archivePath, destPath)
 	case strings.HasSuffix(lower, ".xz"):
 		logf(log, "Decompressing xz image %s -> %s\n", archivePath, destPath)
-		return extractXZ(archivePath, destPath)
+		return extractXZ(ctx, archivePath, destPath)
 	case strings.HasSuffix(lower, ".zst") || strings.HasSuffix(lower, ".zstd"):
 		logf(log, "Decompressing zstd image %s -> %s\n", archivePath, destPath)
-		return extractZstd(archivePath, destPath)
+		return extractZstd(ctx, archivePath, destPath)
 	default:
 		return fmt.Errorf("unsupported archive extension for %q; specify source.unarchive_cmd", filepath.Base(archivePath))
 	}
@@ -96,19 +99,19 @@ func extractWithCustomCmd(ctx context.Context, archivePath, destPath string, una
 
 	extracted := filepath.Join(tmpDir, files[0].Name())
 	if err := os.Rename(extracted, destPath); err != nil {
-		return fsutil.CopyFileAtomic(extracted, destPath, 0o644)
+		return fsutil.CopyFileAtomicContext(ctx, extracted, destPath, 0o644)
 	}
 	return nil
 }
 
-func extractGzip(archivePath, destPath string) error {
+func extractGzip(ctx context.Context, archivePath, destPath string) error {
 	in, err := os.Open(archivePath)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
 
-	br := bufio.NewReader(in)
+	br := bufio.NewReader(fsutil.ContextReader(ctx, in))
 	gz, err := gzip.NewReader(br)
 	if err != nil {
 		return fmt.Errorf("open gzip %s: %w", archivePath, err)
@@ -121,12 +124,16 @@ func extractGzip(archivePath, destPath string) error {
 	go func() {
 		for {
 			gz.Multistream(false)
-			if _, err := io.Copy(pw, gz); err != nil {
+			if _, err := io.Copy(pw, fsutil.ContextReader(ctx, gz)); err != nil {
 				_ = pw.CloseWithError(err)
 				return
 			}
 			magic, err := br.Peek(2)
 			if err != nil || len(magic) < 2 || magic[0] != 0x1f || magic[1] != 0x8b {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					_ = pw.CloseWithError(ctxErr)
+					return
+				}
 				_ = pw.Close()
 				return
 			}
@@ -140,7 +147,7 @@ func extractGzip(archivePath, destPath string) error {
 	return fsutil.WriteReaderAtomic(destPath, pr, 0o644)
 }
 
-func extractZip(archivePath, destPath string) error {
+func extractZip(ctx context.Context, archivePath, destPath string) error {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return fmt.Errorf("open zip %s: %w", archivePath, err)
@@ -178,37 +185,37 @@ func extractZip(archivePath, destPath string) error {
 	}
 	defer rc.Close()
 
-	return fsutil.WriteReaderAtomic(destPath, rc, 0o644)
+	return fsutil.WriteReaderAtomic(destPath, fsutil.ContextReader(ctx, rc), 0o644)
 }
 
-func extractXZ(archivePath, destPath string) error {
+func extractXZ(ctx context.Context, archivePath, destPath string) error {
 	in, err := os.Open(archivePath)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
 
-	xr, err := xz.NewReader(in)
+	xr, err := xz.NewReader(fsutil.ContextReader(ctx, in))
 	if err != nil {
 		return fmt.Errorf("open xz %s: %w", archivePath, err)
 	}
-	return fsutil.WriteReaderAtomic(destPath, xr, 0o644)
+	return fsutil.WriteReaderAtomic(destPath, fsutil.ContextReader(ctx, xr), 0o644)
 }
 
-func extractZstd(archivePath, destPath string) error {
+func extractZstd(ctx context.Context, archivePath, destPath string) error {
 	in, err := os.Open(archivePath)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
 
-	zr, err := zstd.NewReader(in)
+	zr, err := zstd.NewReader(fsutil.ContextReader(ctx, in))
 	if err != nil {
 		return fmt.Errorf("open zstd %s: %w", archivePath, err)
 	}
 	defer zr.Close()
 
-	return fsutil.WriteReaderAtomic(destPath, zr, 0o644)
+	return fsutil.WriteReaderAtomic(destPath, fsutil.ContextReader(ctx, zr), 0o644)
 }
 
 func interpolateCommand(cmd []string, vars map[string]string) []string {

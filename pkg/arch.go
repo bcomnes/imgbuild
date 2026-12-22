@@ -222,13 +222,22 @@ func matchesArchBinfmt(e BinfmtEntry, targetArch string) bool {
 // RegisterBinfmt writes a binfmt_misc registration spec to <binfmtDir>/register,
 // mounting the binfmt_misc filesystem automatically if needed on Linux hosts.
 func RegisterBinfmt(binfmtDir, targetArch, interpreterPath string) error {
+	return RegisterBinfmtContext(context.Background(), binfmtDir, targetArch, interpreterPath)
+}
+
+// RegisterBinfmtContext writes a binfmt_misc registration spec to <binfmtDir>/register,
+// honoring ctx if mounting binfmt_misc is required on Linux hosts.
+func RegisterBinfmtContext(ctx context.Context, binfmtDir, targetArch, interpreterPath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if binfmtDir == "" {
 		binfmtDir = "/proc/sys/fs/binfmt_misc"
 	}
 	registerPath := filepath.Join(binfmtDir, "register")
 	if binfmtDir == "/proc/sys/fs/binfmt_misc" {
 		if _, err := os.Stat(registerPath); os.IsNotExist(err) {
-			_ = exec.Command("mount", "-t", "binfmt_misc", "binfmt_misc", binfmtDir).Run()
+			_ = exec.CommandContext(ctx, "mount", "-t", "binfmt_misc", "binfmt_misc", binfmtDir).Run()
 		}
 	}
 	spec, err := BinfmtRegistrationSpec(targetArch, interpreterPath)
@@ -255,6 +264,9 @@ func SetupEmulation(
 	provider EmulationProvider,
 	log io.Writer,
 ) (func() error, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if cfg.Disabled {
 		logf(log, "Emulation setup disabled; running chroot commands natively\n")
 		return nil, nil
@@ -299,7 +311,7 @@ func SetupEmulation(
 		qemuBin, err := provider(targetArch, cacheDir)
 		if err == nil && qemuBin != "" {
 			logf(log, "Registering embedded QEMU interpreter %s for %s with binfmt_misc (:F)\n", qemuBin, targetArch)
-			if err := RegisterBinfmt(binfmtDir, targetArch, qemuBin); err != nil {
+			if err := RegisterBinfmtContext(ctx, binfmtDir, targetArch, qemuBin); err != nil {
 				return nil, fmt.Errorf("auto-register binfmt_misc for %s: %w", targetArch, err)
 			}
 			return nil, nil

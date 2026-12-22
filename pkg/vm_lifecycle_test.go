@@ -193,15 +193,17 @@ func TestBuildQemuInvocationAMD64AndARM64(t *testing.T) {
 	}
 
 	exe, args, err := buildQemuInvocation(qemuRunConfig{
-		Arch:          "amd64",
-		CPUs:          2,
-		MemoryBytes:   1024 * 1024 * 1024,
-		KernelPath:    "/cache/vmlinuz",
-		InitramfsPath: "/cache/initramfs.cpio.gz",
-		ImagePath:     "/tmp/my,image.img",
-		StageDir:      "/tmp/stage,dir",
-		SourceDir:     "/tmp/source,dir",
-		Runner:        runner,
+		Arch: "amd64",
+		VMConfig: VMConfig{
+			CPUs:          2,
+			MemoryBytes:   1024 * 1024 * 1024,
+			KernelPath:    "/cache/vmlinuz",
+			InitramfsPath: "/cache/initramfs.cpio.gz",
+		},
+		ImagePath: "/tmp/my,image.img",
+		StageDir:  "/tmp/stage,dir",
+		SourceDir: "/tmp/source,dir",
+		Runner:    runner,
 	})
 	if err != nil {
 		t.Fatalf("buildQemuInvocation(amd64) failed: %v", err)
@@ -235,12 +237,14 @@ func TestBuildQemuInvocationAMD64AndARM64(t *testing.T) {
 
 	// Verify arm64 machine/GIC flags and omission of source share when SourceDir is empty.
 	_, armArgs, err := buildQemuInvocation(qemuRunConfig{
-		Arch:          "arm64",
-		KernelPath:    "/cache/vmlinuz",
-		InitramfsPath: "/cache/initramfs.cpio.gz",
-		ImagePath:     "/tmp/disk.img",
-		StageDir:      "/tmp/stage",
-		Runner:        runner,
+		Arch: "arm64",
+		VMConfig: VMConfig{
+			KernelPath:    "/cache/vmlinuz",
+			InitramfsPath: "/cache/initramfs.cpio.gz",
+		},
+		ImagePath: "/tmp/disk.img",
+		StageDir:  "/tmp/stage",
+		Runner:    runner,
 	})
 	if err != nil {
 		t.Fatalf("buildQemuInvocation(arm64) failed: %v", err)
@@ -253,12 +257,14 @@ func TestBuildQemuInvocationAMD64AndARM64(t *testing.T) {
 	}
 
 	if _, _, err := buildQemuInvocation(qemuRunConfig{
-		Arch:          "riscv64",
-		KernelPath:    "/k",
-		InitramfsPath: "/i",
-		ImagePath:     "/img",
-		StageDir:      "/s",
-		Runner:        runner,
+		Arch: "riscv64",
+		VMConfig: VMConfig{
+			KernelPath:    "/k",
+			InitramfsPath: "/i",
+		},
+		ImagePath: "/img",
+		StageDir:  "/s",
+		Runner:    runner,
 	}); err == nil {
 		t.Fatal("expected error for unsupported architecture")
 	}
@@ -267,12 +273,14 @@ func TestBuildQemuInvocationAMD64AndARM64(t *testing.T) {
 	noLibRunner := *runner
 	noLibRunner.LibraryPath = ""
 	_, relArgs, err := buildQemuInvocation(qemuRunConfig{
-		Arch:          "amd64",
-		KernelPath:    "/cache/vmlinuz",
-		InitramfsPath: "/cache/initramfs.cpio.gz",
-		ImagePath:     "build:1/disk.img",
-		StageDir:      "/tmp/stage",
-		Runner:        &noLibRunner,
+		Arch: "amd64",
+		VMConfig: VMConfig{
+			KernelPath:    "/cache/vmlinuz",
+			InitramfsPath: "/cache/initramfs.cpio.gz",
+		},
+		ImagePath: "build:1/disk.img",
+		StageDir:  "/tmp/stage",
+		Runner:    &noLibRunner,
 	})
 	if err != nil {
 		t.Fatalf("buildQemuInvocation(relative image) failed: %v", err)

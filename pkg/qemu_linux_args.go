@@ -14,15 +14,12 @@ import (
 )
 
 type qemuRunConfig struct {
-	Arch          string
-	CPUs          uint
-	MemoryBytes   uint64
-	KernelPath    string
-	InitramfsPath string
-	ImagePath     string
-	StageDir      string
-	SourceDir     string
-	Runner        *qemuassets.SystemBundle
+	Arch string
+	VMConfig
+	ImagePath string
+	StageDir  string
+	SourceDir string
+	Runner    *qemuassets.SystemBundle
 }
 
 // buildQemuInvocation constructs the argv to launch QEMU via its bundled Alpine musl dynamic loader.
@@ -40,8 +37,8 @@ func buildQemuInvocation(cfg qemuRunConfig) (exe string, args []string, err erro
 		return "", nil, errors.New("imagePath and stageDir are required")
 	}
 
-	cpus := defaultVMCPUs(cfg.CPUs)
-	memMiB := max(defaultVMMemory(cfg.MemoryBytes)/(1024*1024), 256)
+	cpus := cfg.effectiveCPUs()
+	memMiB := max(cfg.effectiveMemoryBytes()/(1024*1024), 256)
 
 	exe = cfg.Runner.LoaderPath
 	if cfg.Runner.LibraryPath != "" {
