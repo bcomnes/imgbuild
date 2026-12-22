@@ -73,6 +73,10 @@ func RunSteps(ctx context.Context, report StepReporter, steps []Step) error {
 		}
 	}
 
+	if runErr == nil {
+		runErr = ctx.Err()
+	}
+
 	var cleanupErrs []error
 	if len(cleanups) > 0 {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCleanupTimeout)

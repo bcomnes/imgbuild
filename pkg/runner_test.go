@@ -113,9 +113,9 @@ func TestRunStepsCleanupReceivesDetachedBoundedContextOnCancel(t *testing.T) {
 	err := RunSteps(ctx, nil, []Step{
 		{
 			Name: "cancel-step",
-			Run: func(ctx context.Context) error {
+			Run: func(context.Context) error {
 				cancel()
-				return ctx.Err()
+				return nil
 			},
 			Cleanup: func(cctx context.Context) error {
 				cleanupSawLiveCtx = cctx.Err() == nil
