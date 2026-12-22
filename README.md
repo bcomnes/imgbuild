@@ -95,6 +95,31 @@ For a full real-world image repository with host profiles, first-boot helpers, a
 
 Both `build` and `validate` use `imgbuild.json` in the current directory unless you pass a different config path.
 
+### Cache management
+
+Use `imgbuild cache` to inspect, list, measure, and prune cached artifacts stored under `-cache-dir`, `IMGBUILD_CACHE_DIR`, or the OS user cache directory (`~/Library/Caches/imgbuild` on macOS and `$XDG_CACHE_HOME/imgbuild` on Linux).
+All subcommands manage only the five `imgbuild` subdirectories (`images`, `vm`, `qemu`, `qemu-system`, and `apk-cache`) and never remove unrelated files in the cache directory.
+
+```console
+# Print the resolved cache directory
+imgbuild cache dir
+
+# Show cache overview or inspect a single entry (with optional SHA-256)
+imgbuild cache info
+imgbuild cache info -checksum images/<key>-<file>
+
+# Show size and entry statistics by category
+imgbuild cache stats
+
+# List cached entries (supports -type, -sort category|name|size|modified, and -json)
+imgbuild cache list -sort size
+
+# Preview or remove cached entries by category, age, or entry identifier
+imgbuild cache clear -dry-run -older-than 30d
+imgbuild cache clear -type images
+imgbuild cache clear images/<key>-<file>
+```
+
 ### Shell completion
 
 Tab completion is available for local config paths and path flags such as `-var-file`.
