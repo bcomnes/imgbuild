@@ -7,8 +7,6 @@ import (
 	"io"
 	"slices"
 	"time"
-
-	"github.com/bcomnes/imgbuild/pkg/termstyle"
 )
 
 const defaultCleanupTimeout = 30 * time.Second
@@ -25,13 +23,37 @@ type Step struct {
 	Cleanup func(ctx context.Context) error
 }
 
-// RunSteps executes steps in order and always runs registered cleanups in reverse
-// (LIFO) order, regardless of whether all steps succeeded, failed, or were cancelled.
-func RunSteps(ctx context.Context, log io.Writer, steps []Step) error {
-	return runSteps(ctx, log, termstyle.Detect(log), steps)
+// StepPhase identifies a stage event.
+type StepPhase uint8
+
+const (
+	// StepStarted is emitted immediately before running a stage.
+	StepStarted StepPhase = iota
+	// StepCleanupStarted is emitted immediately before running a cleanup.
+	StepCleanupStarted
+	// StepCleanupFailed is emitted when a cleanup returns an error.
+	StepCleanupFailed
+)
+
+// StepEvent describes a stage or its cleanup. Err is set for StepCleanupFailed.
+type StepEvent struct {
+	Name  string
+	Phase StepPhase
+	Err   error
 }
 
-func runSteps(ctx context.Context, log io.Writer, style termstyle.Styler, steps []Step) error {
+// StepReporter receives stage events synchronously in execution order.
+type StepReporter func(StepEvent)
+
+// RunSteps executes steps in order and always runs registered cleanups in reverse
+// (LIFO) order, regardless of whether all steps succeeded, failed, or were cancelled.
+// A nil reporter suppresses stage and cleanup events.
+func RunSteps(ctx context.Context, report StepReporter, steps []Step) error {
+	emit := func(event StepEvent) {
+		if report != nil {
+			report(event)
+		}
+	}
 	var cleanups []Step
 	var runErr error
 
@@ -40,7 +62,7 @@ func runSteps(ctx context.Context, log io.Writer, style termstyle.Styler, steps 
 			runErr = ctx.Err()
 			break
 		}
-		logf(log, "%s\n", style.Step("==> "+step.Name))
+		emit(StepEvent{Name: step.Name, Phase: StepStarted})
 		if step.Cleanup != nil {
 			// Register cleanup before Run so partially-completed steps can still unwind.
 			cleanups = append(cleanups, step)
@@ -51,14 +73,18 @@ func runSteps(ctx context.Context, log io.Writer, style termstyle.Styler, steps 
 		}
 	}
 
+	if runErr == nil {
+		runErr = ctx.Err()
+	}
+
 	var cleanupErrs []error
 	if len(cleanups) > 0 {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCleanupTimeout)
 		defer cancel()
 		for _, step := range slices.Backward(cleanups) {
-			logf(log, "%s\n", style.Cleanup("==> Cleanup: "+step.Name))
+			emit(StepEvent{Name: step.Name, Phase: StepCleanupStarted})
 			if err := step.Cleanup(cleanupCtx); err != nil {
-				logf(log, "%s\n", style.Warn(fmt.Sprintf("warning: cleanup %q failed: %v", step.Name, err)))
+				emit(StepEvent{Name: step.Name, Phase: StepCleanupFailed, Err: err})
 				cleanupErrs = append(cleanupErrs, fmt.Errorf("cleanup %q: %w", step.Name, err))
 			}
 		}

@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/bcomnes/imgbuild/pkg/progress"
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz"
 )
@@ -53,7 +54,9 @@ func TestFetchSourceHTTPCacheAndChecksumURL(t *testing.T) {
 		switch r.URL.Path {
 		case "/test.img":
 			hits.Add(1)
-			return mockResponse(http.StatusOK, payload), nil
+			resp := mockResponse(http.StatusOK, payload)
+			resp.ContentLength = int64(len(payload))
+			return resp, nil
 		case "/test.img.sha256":
 			body := "0000000000000000000000000000000000000000000000000000000000000000  other.img\n" + digest + "  test.img\n"
 			return mockResponse(http.StatusOK, []byte(body)), nil
@@ -70,9 +73,11 @@ func TestFetchSourceHTTPCacheAndChecksumURL(t *testing.T) {
 		UserAgent:    "imgbuild-test/1.0",
 	}
 
+	var updates []progress.Update
 	opts := DownloadOptions{
-		CacheDir:   cacheDir,
-		HTTPClient: client,
+		CacheDir:         cacheDir,
+		HTTPClient:       client,
+		DownloadProgress: func(u progress.Update) { updates = append(updates, u) },
 	}
 
 	p1, err := FetchSource(context.Background(), src, "", opts)
@@ -86,6 +91,11 @@ func TestFetchSourceHTTPCacheAndChecksumURL(t *testing.T) {
 		t.Fatalf("server hits = %d, want 1", hits.Load())
 	}
 
+	if len(updates) != 1 || updates[0].Label != "test.img" || !updates[0].Final || updates[0].Done != int64(len(payload)) || updates[0].Total != int64(len(payload)) || updates[0].Err != nil {
+		t.Fatalf("unexpected transfer updates: %+v", updates)
+	}
+	updates = nil
+
 	// Second call should hit the verified cache without re-downloading.
 	p2, err := FetchSource(context.Background(), src, "", opts)
 	if err != nil {
@@ -96,6 +106,10 @@ func TestFetchSourceHTTPCacheAndChecksumURL(t *testing.T) {
 	}
 	if hits.Load() != 1 {
 		t.Fatalf("expected cache hit (1 server hit), got %d", hits.Load())
+	}
+
+	if len(updates) != 0 {
+		t.Fatalf("cache hit reported transfer progress: %+v", updates)
 	}
 
 	// Corrupt cached file; FetchSource should discard it and re-download cleanly.

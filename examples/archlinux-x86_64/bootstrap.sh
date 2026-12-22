@@ -39,3 +39,6 @@ if [ -n "${ssh_keys_url}" ]; then
   chmod 700 "/home/${username}/.ssh"
   chmod 600 "/home/${username}/.ssh/authorized_keys"
 fi
+
+# Keep downloaded package archives out of the flashable image.
+pacman -Scc --noconfirm

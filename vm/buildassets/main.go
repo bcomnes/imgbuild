@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/bcomnes/imgbuild/pkg/assetbuilder"
+	"github.com/bcomnes/imgbuild/pkg/cliprogress"
 	"github.com/bcomnes/imgbuild/pkg/keysync"
 )
 
@@ -39,9 +40,10 @@ func main() {
 	}
 
 	repo := assetbuilder.AlpineRepo{
-		CacheDir:      *cacheDir,
-		AlpineVersion: *alpineVersion,
-		Log:           os.Stdout,
+		CacheDir:         *cacheDir,
+		AlpineVersion:    *alpineVersion,
+		Log:              os.Stdout,
+		DownloadProgress: cliprogress.Reporter(os.Stdout),
 	}
 	opts := assetbuilder.BuildOptions{
 		AlpineRepo: repo,

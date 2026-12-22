@@ -10,7 +10,6 @@ import (
 	"slices"
 
 	"github.com/bcomnes/imgbuild/pkg/fsutil"
-	"github.com/bcomnes/imgbuild/pkg/termstyle"
 	"github.com/bcomnes/imgbuild/pkg/vmbundle"
 )
 
@@ -54,7 +53,7 @@ func (c VMConfig) preflight(goArch string, opts BuildOptions) error {
 
 func (c VMConfig) resolveAssets(ctx context.Context, cacheDir, goArch string, opts BuildOptions) (kernelPath, initramfsPath string, err error) {
 	kernelOverride, initramfsOverride := c.effectiveOverrides(opts)
-	return vmbundle.ResolveVMAssets(ctx, cacheDir, goArch, kernelOverride, initramfsOverride, opts.HTTPClient, opts.Stdout)
+	return vmbundle.ResolveVMAssetsWithProgress(ctx, cacheDir, goArch, kernelOverride, initramfsOverride, opts.HTTPClient, opts.Stdout, opts.DownloadProgress)
 }
 
 func validateVMArch(goArch string) error {
@@ -114,8 +113,7 @@ func prepareVMSession(cfg *Config, input CustomizeInput, opts BuildOptions) (*vm
 		sess.SourceName = sourceName
 	}
 
-	color := termstyle.ColorEnabled(opts.Stdout)
-	if _, err := stageGuestJob(cfg, stageDir, opts.NoQemu, growApplied, sess.SourceName, &color); err != nil {
+	if _, err := stageGuestJob(cfg, stageDir, opts.NoQemu, growApplied, sess.SourceName); err != nil {
 		sess.Cleanup()
 		return nil, err
 	}

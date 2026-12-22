@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -60,6 +61,9 @@ func qemuPackagesForHostArch(goArch string) []string {
 	}
 	return []string{"qemu-aarch64", "qemu-arm"}
 }
+
+//go:embed udhcpc.sh
+var udhcpcScript []byte
 
 // BuildVMBundle builds vmlinuz and initramfs.cpio.gz in opts.OutputDir for opts.Arch
 // entirely in Go without Docker.
@@ -230,18 +234,7 @@ func BuildVMBundle(ctx context.Context, opts BuildOptions) error {
 	}
 
 	// Add udhcpc DHCP hook script so eth0 receives an IP and DNS via NAT.
-	udhcpcScript := `#!/bin/sh
-case "$1" in
-  bound|renew)
-    ip addr flush dev "$interface"
-    ip addr add "$ip/$mask" dev "$interface"
-    [ -n "$router" ] && ip route replace default via "$router" dev "$interface"
-    : > /etc/resolv.conf
-    for d in $dns; do echo "nameserver $d" >> /etc/resolv.conf; done
-    ;;
-esac
-`
-	cpio.AddFile("usr/share/udhcpc/default.script", 0o755, []byte(udhcpcScript))
+	cpio.AddFile("usr/share/udhcpc/default.script", 0o755, udhcpcScript)
 
 	// Add guest imgbuild binary and PID 1 /init script.
 	cpio.AddFile("usr/local/bin/imgbuild", 0o755, guestBin)

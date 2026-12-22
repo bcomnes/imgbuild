@@ -69,7 +69,7 @@ func (b *LinuxVMBackend) Customize(ctx context.Context, cfg *Config, input Custo
 
 	qemuRunner := b.runnerOverride
 	if qemuRunner == nil {
-		qemuRunner, err = vmbundle.ResolveQemuSystemRunner(ctx, cacheDir, runtime.GOARCH, opts.HTTPClient, opts.Stdout)
+		qemuRunner, err = vmbundle.ResolveQemuSystemRunnerWithProgress(ctx, cacheDir, runtime.GOARCH, opts.HTTPClient, opts.Stdout, opts.DownloadProgress)
 		if err != nil {
 			return err
 		}

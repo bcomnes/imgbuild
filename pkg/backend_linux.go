@@ -88,6 +88,7 @@ func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, input Customi
 		EmulationProvider: provider,
 		Runner:            runner,
 		Stdout:            opts.Stdout,
+		StepReporter:      opts.StepReporter,
 		Stderr:            opts.Stderr,
 	})
 }

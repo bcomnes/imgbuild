@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+  pull_request:
   workflow_dispatch:
     inputs:
       target:
@@ -57,11 +58,19 @@ jobs:
           go-version-file: go.mod
           check-latest: true
 
+      - name: Resolve base image cache key
+        id: base-cache
+        env:
+          CONFIG_PATH: ${{ matrix.example.config }}
+          VAR_FILE: ${{ matrix.example.var_file }}
+        run: bash ./scripts/ci-example-cache-key.sh
+
       - name: Cache downloaded base images
+        if: steps.base-cache.outputs.key != ''
         uses: actions/cache@v6
         with:
-          path: .imgbuild-cache
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.example.name }}-imgbuild-cache
+          path: .imgbuild-cache/images
+          key: ${{ steps.base-cache.outputs.key }}
 
       - name: Build example image
         env:

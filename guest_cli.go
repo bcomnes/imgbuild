@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	imgbuild "github.com/bcomnes/imgbuild/pkg"
+	"github.com/bcomnes/imgbuild/pkg/termstyle"
 )
 
 func runGuestCommand(args []string, stdout, stderr io.Writer) int {
@@ -29,10 +30,12 @@ func runGuestCommand(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// The guest serial console may be forwarded to a non-terminal host writer.
 	if err := imgbuild.RunGuest(ctx, fs.Arg(0), imgbuild.GuestOptions{
-		Device: device,
-		Stdout: stdout,
-		Stderr: stderr,
+		Device:       device,
+		Stdout:       stdout,
+		StepReporter: stepReporter(stdout, termstyle.New(false)),
+		Stderr:       stderr,
 	}); err != nil {
 		fmt.Fprintf(stderr, "guest execution failed: %v\n", err)
 		return 1
