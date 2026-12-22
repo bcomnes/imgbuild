@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const updateInterval = 65 * time.Millisecond
+
 // Reporter receives structured progress updates synchronously.
 type Reporter func(Update)
 
@@ -34,14 +36,14 @@ func New(label string, total int64, emit Reporter) *Meter {
 	return &Meter{emit: emit, label: label, total: total, start: now, last: now}
 }
 
-// Add records completed work and emits at most one intermediate update every two seconds.
+// Add records completed work and emits at most one intermediate update every 65 milliseconds.
 func (m *Meter) Add(n int64) {
 	if m.emit == nil || m.finished || n <= 0 {
 		return
 	}
 	m.done += n
 	now := time.Now()
-	if now.Sub(m.last) >= 2*time.Second {
+	if now.Sub(m.last) >= updateInterval {
 		m.last = now
 		m.emit(Update{Label: m.label, Done: m.done, Total: m.total, Elapsed: now.Sub(m.start)})
 	}

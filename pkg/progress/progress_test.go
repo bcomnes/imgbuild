@@ -4,7 +4,6 @@ import (
 	"io"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestMeterThrottleAndFinish(t *testing.T) {
@@ -14,7 +13,7 @@ func TestMeterThrottleAndFinish(t *testing.T) {
 	if len(updates) != 0 {
 		t.Fatal("reported before the update interval")
 	}
-	m.last = m.last.Add(-3 * time.Second)
+	m.last = m.last.Add(-2 * updateInterval)
 	m.Add(1024)
 	m.Add(2048)
 	m.Finish(nil)
