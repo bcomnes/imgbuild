@@ -104,3 +104,12 @@ Audit of the 7 domains (CLI & presentation, config & schema, host image I/O, Lin
   - `BuildOptions.SourceArchivePath` in `pkg/build.go` leaks an internal `Build()` → `Backend.Customize` handoff onto a public options struct; replace it with `CustomizeInput{ImagePath, SourceArchivePath}` on `Backend.Customize`.
   - `stageGuestJob` in `pkg/guest.go` encodes host pre-grow state by mutating cloned `Config.Image` (`Expand`, `Size`, `SizeBytes`) while `GuestJob.GrowApplied` is serialized and ignored by `RunGuest`; stop mutating `guestCfg.Image` and pass `GrowApplied: job.GrowApplied` explicitly into `LinuxPipelineOptions`.
   - Unexport test-only fields (`LinuxBackend.SkipRootCheck`, `LinuxVMBackend.KVMPath`, `FetchAPKIndexOptions.Now`, and `LinuxPipelineOptions.{HostArch,BinfmtDir,ProcMountsPath}`) so public structs stay focused on real caller APIs.
+- [x] Deduplicate remaining atomic temp-file writers into `pkg/fsutil`:
+  - Add `fsutil.WriteAtomicFunc` so `pkg/output.go` (`compressGzip`, `compressXZ`, `compressZstd`), `pkg/qcow2.go` (`ExtractQCOW2`), and `pkg/assetbuilder/build.go` (`BuildQemuSystemBundle`, `writeCPIOFileGZ`) share one atomic temp-file helper.
+  - Update `pkg/qemuassets/materialize.go` to reuse `fsutil.FileNonEmpty` and `fsutil.WriteReaderAtomic`.
+- [x] Consolidate all embedded QEMU assets (user-mode and system-mode) into `pkg/qemuassets`:
+  - Move `QemuSystemBundle` (`SystemBundle`), `MaterializeQemuSystem` (`MaterializeSystem`), `EmbeddedQemuSystem` (`EmbeddedSystem`), and `extractTarZst` from `pkg/vmassets` into `pkg/qemuassets`, leaving `pkg/vmassets` dedicated strictly to guest microVM kernel + initramfs assets.
+  - Collapse `pkg/vmassets/embed_{darwin,linux}_{amd64,arm64}.go` into platform-agnostic `pkg/vmassets/embed_{amd64,arm64}.go`, and update `Makefile` and `scripts/ci-integration-kvm-linux.sh` to store `qemu-system.tar.zst` under `pkg/qemuassets/assets/linux-<arch>/`.
+- Architectural trade-offs retained intentionally:
+  - `pkg` keeps both host `Build` and guest `RunGuest` so plain `go build .` on Linux can reuse static `os.Executable()` directly inside the initramfs without requiring a second guest binary or `go` on `PATH` at runtime.
+  - Live bare-metal `linux/arm64` KVM validation and post-release `bcomnes/homebrew-tap` updates are deferred for later.

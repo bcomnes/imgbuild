@@ -30,7 +30,7 @@ trap 'rm -rf "${PLAIN_CACHE}" ./imgbuild-embedded ./imgbuild-plain' EXIT
 # 1. Self-contained offline build via go generate + -tags embedassets.
 go generate -tags embedassets ./...
 CGO_ENABLED=0 go build -tags embedassets -o ./imgbuild-embedded .
-ls -lh ./imgbuild-embedded ./pkg/vmassets/assets/amd64/ ./pkg/vmassets/assets/linux-amd64/
+ls -lh ./imgbuild-embedded ./pkg/vmassets/assets/amd64/ ./pkg/qemuassets/assets/linux-amd64/
 
 IMGBUILD_EXPECT_NO_HOST_QEMU=1 go test -v -tags "kvmintegration embedassets" -run TestLinuxKVMIntegration ./pkg
 

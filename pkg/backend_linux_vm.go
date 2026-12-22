@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/bcomnes/imgbuild/pkg/vmassets"
+	"github.com/bcomnes/imgbuild/pkg/qemuassets"
 	"github.com/bcomnes/imgbuild/pkg/vmbundle"
 )
 
@@ -43,7 +43,7 @@ type LinuxVMBackend struct {
 
 	kvmPath        string
 	supervisor     vmProcessSupervisor
-	runnerOverride *vmassets.QemuSystemBundle
+	runnerOverride *qemuassets.SystemBundle
 	openKVM        func(name string, flag int, perm os.FileMode) (*os.File, error)
 }
 

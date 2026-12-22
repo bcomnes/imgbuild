@@ -25,6 +25,7 @@ import (
 	"github.com/bcomnes/imgbuild/pkg/arch"
 	"github.com/bcomnes/imgbuild/pkg/assetbuilder"
 	"github.com/bcomnes/imgbuild/pkg/fsutil"
+	"github.com/bcomnes/imgbuild/pkg/qemuassets"
 	"github.com/bcomnes/imgbuild/pkg/vmassets"
 	"github.com/bcomnes/imgbuild/vm"
 )
@@ -82,9 +83,9 @@ func ResolveQemuSystemRunner(
 	cacheDir, goArch string,
 	httpClient *http.Client,
 	stdout io.Writer,
-) (*vmassets.QemuSystemBundle, error) {
-	if raw, ok := vmassets.EmbeddedQemuSystem(); ok {
-		return vmassets.MaterializeQemuSystem(cacheDir, goArch, raw)
+) (*qemuassets.SystemBundle, error) {
+	if raw, ok := qemuassets.EmbeddedSystem(); ok {
+		return qemuassets.MaterializeSystem(cacheDir, goArch, raw)
 	}
 
 	alpineArch, err := arch.GoToAlpine(goArch)
@@ -140,7 +141,7 @@ func ResolveQemuSystemRunner(
 	if err != nil {
 		return nil, fmt.Errorf("read cached QEMU runner archive: %w", err)
 	}
-	return vmassets.MaterializeQemuSystem(cacheDir, goArch, raw)
+	return qemuassets.MaterializeSystem(cacheDir, goArch, raw)
 }
 
 func ensureAutoCachedVMBundle(

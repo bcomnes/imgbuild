@@ -35,10 +35,10 @@ assets-qemu-arm64: ## Build embedded static QEMU user-mode binaries for linux/ar
 	go run ./vm/buildassets -target qemu -arch arm64 -out pkg/qemuassets/assets/linux-arm64
 
 assets-qemu-system-amd64: ## Build embedded Alpine musl QEMU system runner bundle for linux/amd64 hosts
-	go run ./vm/buildassets -target qemu-system -arch amd64 -out pkg/vmassets/assets/linux-amd64
+	go run ./vm/buildassets -target qemu-system -arch amd64 -out pkg/qemuassets/assets/linux-amd64
 
 assets-qemu-system-arm64: ## Build embedded Alpine musl QEMU system runner bundle for linux/arm64 hosts
-	go run ./vm/buildassets -target qemu-system -arch arm64 -out pkg/vmassets/assets/linux-arm64
+	go run ./vm/buildassets -target qemu-system -arch arm64 -out pkg/qemuassets/assets/linux-arm64
 
 dev: ## Run the CLI
 	go run .

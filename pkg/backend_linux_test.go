@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bcomnes/imgbuild/pkg/vmassets"
+	"github.com/bcomnes/imgbuild/pkg/qemuassets"
 )
 
 func TestLinuxBackendPreflightRejectsVMFlags(t *testing.T) {
@@ -99,7 +99,7 @@ func TestLinuxVMBackendCustomizeStatusAndCleanup(t *testing.T) {
 		}
 	}
 
-	fakeRunner := &vmassets.QemuSystemBundle{
+	fakeRunner := &qemuassets.SystemBundle{
 		RootDir:     "/fake/qemu",
 		LoaderPath:  "/fake/qemu/lib/ld-musl.so.1",
 		LibraryPath: "/fake/qemu/lib",

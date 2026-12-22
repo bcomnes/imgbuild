@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/bcomnes/imgbuild/pkg/vmassets"
+	"github.com/bcomnes/imgbuild/pkg/qemuassets"
 	"github.com/bcomnes/imgbuild/vm"
 )
 
@@ -184,7 +184,7 @@ func TestStageIsolatedSourceArchiveCopyFallbackOnEXDEV(t *testing.T) {
 }
 
 func TestBuildQemuInvocationAMD64AndARM64(t *testing.T) {
-	runner := &vmassets.QemuSystemBundle{
+	runner := &qemuassets.SystemBundle{
 		RootDir:     "/cache/qemu",
 		LoaderPath:  "/cache/qemu/lib/ld-musl-x86_64.so.1",
 		LibraryPath: "/cache/qemu/lib:/cache/qemu/usr/lib",

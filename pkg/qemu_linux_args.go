@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/bcomnes/imgbuild/pkg/vmassets"
+	"github.com/bcomnes/imgbuild/pkg/qemuassets"
 )
 
 type qemuRunConfig struct {
@@ -22,7 +22,7 @@ type qemuRunConfig struct {
 	ImagePath     string
 	StageDir      string
 	SourceDir     string
-	Runner        *vmassets.QemuSystemBundle
+	Runner        *qemuassets.SystemBundle
 }
 
 // buildQemuInvocation constructs the argv to launch QEMU via its bundled Alpine musl dynamic loader.

@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/bcomnes/imgbuild/pkg/fsutil"
-	"github.com/bcomnes/imgbuild/pkg/vmassets"
+	"github.com/bcomnes/imgbuild/pkg/qemuassets"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -573,10 +573,10 @@ func TestBuildQemuSystemBundle(t *testing.T) {
 		}
 	}
 
-	// Verify the normalized bundle round-trips cleanly through vmassets.MaterializeQemuSystem.
-	mat, err := vmassets.MaterializeQemuSystem(t.TempDir(), "amd64", raw)
+	// Verify the normalized bundle round-trips cleanly through qemuassets.MaterializeSystem.
+	mat, err := qemuassets.MaterializeSystem(t.TempDir(), "amd64", raw)
 	if err != nil {
-		t.Fatalf("MaterializeQemuSystem round-trip failed: %v", err)
+		t.Fatalf("MaterializeSystem round-trip failed: %v", err)
 	}
 	aliasBytes, err := os.ReadFile(filepath.Join(mat.RootDir, "usr", "lib", "libslirp-alias.so.0"))
 	if err != nil || string(aliasBytes) != "slirp" {
