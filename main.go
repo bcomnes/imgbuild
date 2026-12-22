@@ -25,6 +25,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runBuildCommand(args[1:], stdout, stderr)
 	case "validate":
 		return runValidateCommand(args[1:], stdout, stderr)
+	case "cache":
+		return runCacheCommand(args[1:], stdout, stderr)
 	case "completion":
 		return runCompletionCommand(args[1:], stdout, stderr)
 	case "version", "-v", "--version":
@@ -57,6 +59,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  init       Write a starter configuration file")
 	fmt.Fprintln(w, "  build      Download, customize, and package a flashable disk image")
 	fmt.Fprintln(w, "  validate   Validate a configuration and print the resolved plan")
+	fmt.Fprintln(w, "  cache      Inspect, list, measure, or clear cached artifacts")
 	fmt.Fprintln(w, "  version    Print the imgbuild version")
 	fmt.Fprintln(w, "  completion Generate a shell completion script")
 	fmt.Fprintln(w)

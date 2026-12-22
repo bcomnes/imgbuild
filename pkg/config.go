@@ -611,18 +611,46 @@ func ResolvePath(baseDir, path string) string {
 	return filepath.Join(baseDir, path)
 }
 
-// ResolveCacheDir returns the cache root directory following the precedence:
-// explicit override -> IMGBUILD_CACHE_DIR -> os.UserCacheDir()/imgbuild.
-func ResolveCacheDir(override string) (string, error) {
+// CacheDirSource describes how the cache root directory was determined.
+type CacheDirSource string
+
+const (
+	// CacheDirSourceFlag indicates the cache directory came from an explicit override (such as -cache-dir).
+	CacheDirSourceFlag CacheDirSource = "flag"
+	// CacheDirSourceEnv indicates the cache directory came from IMGBUILD_CACHE_DIR.
+	CacheDirSourceEnv CacheDirSource = "env"
+	// CacheDirSourceDefault indicates the cache directory came from os.UserCacheDir()/imgbuild.
+	CacheDirSourceDefault CacheDirSource = "default"
+)
+
+// ResolveCacheDirInfo returns the absolute cache root directory and how it was
+// selected, following the precedence: explicit override -> IMGBUILD_CACHE_DIR ->
+// os.UserCacheDir()/imgbuild.
+func ResolveCacheDirInfo(override string) (string, CacheDirSource, error) {
 	if strings.TrimSpace(override) != "" {
-		return filepath.Abs(override)
+		dir, err := filepath.Abs(override)
+		if err != nil {
+			return "", "", err
+		}
+		return dir, CacheDirSourceFlag, nil
 	}
 	if env := strings.TrimSpace(os.Getenv("IMGBUILD_CACHE_DIR")); env != "" {
-		return filepath.Abs(env)
+		dir, err := filepath.Abs(env)
+		if err != nil {
+			return "", "", err
+		}
+		return dir, CacheDirSourceEnv, nil
 	}
 	base, err := os.UserCacheDir()
 	if err != nil {
-		return "", fmt.Errorf("determine user cache dir: %w", err)
+		return "", "", fmt.Errorf("determine user cache dir: %w", err)
 	}
-	return filepath.Join(base, "imgbuild"), nil
+	return filepath.Join(base, "imgbuild"), CacheDirSourceDefault, nil
+}
+
+// ResolveCacheDir returns the cache root directory following the precedence:
+// explicit override -> IMGBUILD_CACHE_DIR -> os.UserCacheDir()/imgbuild.
+func ResolveCacheDir(override string) (string, error) {
+	dir, _, err := ResolveCacheDirInfo(override)
+	return dir, err
 }

@@ -1,6 +1,9 @@
 package imgbuild
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestParseSize(t *testing.T) {
 	tests := []struct {
@@ -41,6 +44,35 @@ func TestParseSizeInvalid(t *testing.T) {
 	for _, in := range invalids {
 		if got, err := ParseSize(in); err == nil {
 			t.Errorf("ParseSize(%q) = %d, expected error", in, got)
+		}
+	}
+}
+
+func TestFormatBytes(t *testing.T) {
+	tests := []struct {
+		input int64
+		want  string
+	}{
+		{0, "0 B"},
+		{1, "1 B"},
+		{512, "512 B"},
+		{1023, "1023 B"},
+		{1024, "1.0 KiB"},
+		{1536, "1.5 KiB"},
+		{1024 * 1024, "1.0 MiB"},
+		{1024 * 1024 * 1024, "1.0 GiB"},
+		{3 * 1024 * 1024 * 1024 * 1024, "3.0 TiB"},
+		{-1, "-1 B"},
+		{-512, "-512 B"},
+		{-1024, "-1.0 KiB"},
+		{-1536, "-1.5 KiB"},
+		{math.MinInt64, "-8.0 EiB"},
+		{math.MaxInt64, "8.0 EiB"},
+	}
+
+	for _, tc := range tests {
+		if got := FormatBytes(tc.input); got != tc.want {
+			t.Errorf("FormatBytes(%d) = %q, want %q", tc.input, got, tc.want)
 		}
 	}
 }

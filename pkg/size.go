@@ -91,3 +91,38 @@ func ParseSize(s string) (uint64, error) {
 	}
 	return uint64(math.Round(val)), nil
 }
+
+// FormatBytes formats a byte count using IEC binary units (B, KiB, MiB, GiB,
+// TiB, PiB, EiB). Values smaller than 1024 bytes are formatted as whole bytes;
+// larger values use one decimal place. Negative values (including math.MinInt64)
+// are prefixed with "-".
+func FormatBytes(n int64) string {
+	if n == 0 {
+		return "0 B"
+	}
+	neg := n < 0
+	var mag uint64
+	if neg {
+		// Avoid signed overflow when n == math.MinInt64.
+		mag = uint64(-(n + 1)) + 1
+	} else {
+		mag = uint64(n)
+	}
+	if mag < 1024 {
+		if neg {
+			return fmt.Sprintf("-%d B", mag)
+		}
+		return fmt.Sprintf("%d B", mag)
+	}
+	units := [...]string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
+	val := float64(mag)
+	i := 0
+	for val >= 1024 && i < len(units)-1 {
+		val /= 1024
+		i++
+	}
+	if neg {
+		return fmt.Sprintf("-%.1f %s", val, units[i])
+	}
+	return fmt.Sprintf("%.1f %s", val, units[i])
+}
