@@ -34,7 +34,7 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&vmKernel, "vm-kernel", "", "Override embedded microVM kernel path")
 	fs.StringVar(&vmInitramfs, "vm-initramfs", "", "Override embedded microVM initramfs path")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: imgbuild build [flags] <config.json>")
+		fmt.Fprintln(stderr, "Usage: imgbuild build [flags] [config.json] (default: imgbuild.json)")
 		fs.PrintDefaults()
 	}
 
@@ -47,8 +47,8 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 	errStyle := termstyle.Detect(stderr)
 	outStyle := termstyle.Detect(stdout)
 
-	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, errStyle.Error("error: expected exactly one config file argument"))
+	if fs.NArg() > 1 {
+		fmt.Fprintln(stderr, errStyle.Error("error: expected at most one config file argument"))
 		fs.Usage()
 		return 2
 	}
@@ -64,7 +64,7 @@ func runBuildCommand(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	cfg, err := imgbuild.LoadConfig(fs.Arg(0), imgbuild.LoadOptions{
+	cfg, err := imgbuild.LoadConfig(configPath(fs.Args()), imgbuild.LoadOptions{
 		VarFiles: varFiles,
 		Vars:     vars,
 	})

@@ -44,7 +44,7 @@ func runInitCommand(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	path := "imgbuild.json"
+	path := defaultConfigPath
 	switch fs.NArg() {
 	case 0:
 	case 1:

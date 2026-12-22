@@ -25,6 +25,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runBuildCommand(args[1:], stdout, stderr)
 	case "validate":
 		return runValidateCommand(args[1:], stdout, stderr)
+	case "completion":
+		return runCompletionCommand(args[1:], stdout, stderr)
 	case "version", "-v", "--version":
 		return runVersionCommand(stdout)
 	case "--internal-guest":
@@ -39,6 +41,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+const defaultConfigPath = "imgbuild.json"
+
+func configPath(args []string) string {
+	if len(args) == 0 {
+		return defaultConfigPath
+	}
+	return args[0]
+}
+
 func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: imgbuild <command> [options]")
 	fmt.Fprintln(w)
@@ -47,6 +58,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  build      Download, customize, and package a flashable disk image")
 	fmt.Fprintln(w, "  validate   Validate a configuration and print the resolved plan")
 	fmt.Fprintln(w, "  version    Print the imgbuild version")
+	fmt.Fprintln(w, "  completion Generate a shell completion script")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Run 'imgbuild <command> -help' for command-specific flags.")
 }

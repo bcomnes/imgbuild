@@ -33,6 +33,14 @@ func TestRunValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("uses config in current directory", func(t *testing.T) {
+		t.Chdir(dir)
+		var out, errOut bytes.Buffer
+		if code := run([]string{"validate"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "Configuration is valid: imgbuild.json") {
+			t.Fatalf("exit=%d stdout=%q stderr=%q", code, out.String(), errOut.String())
+		}
+	})
+
 	for _, tc := range []struct {
 		name, config, wantError string
 		flags                   []string
@@ -93,9 +101,10 @@ func TestRunBuildBackendFlags(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects mismatched vm-kernel flag in preflight before download", func(t *testing.T) {
+	t.Run("loads default config before checking paired VM flags", func(t *testing.T) {
+		t.Chdir(dir)
 		var out, errOut bytes.Buffer
-		code := run([]string{"build", "-backend=vm", "-vm-kernel=/tmp/only-kernel", cfgPath}, &out, &errOut)
+		code := run([]string{"build", "-backend=vm", "-vm-kernel=/tmp/only-kernel"}, &out, &errOut)
 		if code != 1 || !strings.Contains(errOut.String(), "must be specified together") {
 			t.Fatalf("exit=%d stderr=%q, want exit 1 and paired-flag error", code, errOut.String())
 		}

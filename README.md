@@ -72,16 +72,16 @@ On Linux, plain `go build .` / `go install` / `go tool` also works for `-backend
 imgbuild init
 
 # Validate a config and variable overrides without modifying disk
-imgbuild validate -var-file hosts/pi5.json imgbuild.json
+imgbuild validate -var-file hosts/pi5.json
 
 # Customize an image on macOS (unprivileged, boots embedded Linux microVM)
-imgbuild build -var-file hosts/pi5.json imgbuild.json
+imgbuild build
 
 # Customize an image on Linux (native losetup + mount + chroot)
-sudo imgbuild build -var-file hosts/pi5.json imgbuild.json
+sudo imgbuild build -var-file hosts/pi5.json
 
 # Customize an image on Linux without sudo (rootless KVM microVM; requires /dev/kvm read/write access)
-imgbuild build -backend=vm -var-file hosts/pi5.json imgbuild.json
+imgbuild build -backend=vm -var-file hosts/pi5.json
 
 # Print version
 imgbuild version
@@ -92,6 +92,27 @@ Fill in the source URL, checksum URL, and output image path under `vars`, and th
 
 See [examples/](./examples) for minimal configurations for [Arch Linux](https://archlinux.org/) (`x86_64`), [Arch Linux ARM](https://archlinuxarm.org/) for [Raspberry Pi 5 / CM5](https://www.raspberrypi.com/) (`arm64`), and [Alpine Linux](https://www.alpinelinux.org/) ARM (`arm64`).
 For a full real-world image repository with host profiles, first-boot helpers, and GitHub Actions artifact builds, see [bcomnes/brets-os-images](https://github.com/bcomnes/brets-os-images).
+
+Both `build` and `validate` use `imgbuild.json` in the current directory unless you pass a different config path.
+
+### Shell completion
+
+Tab completion is available for local config paths and path flags such as `-var-file`.
+The [Homebrew formula](https://github.com/bcomnes/homebrew-tap/blob/master/Formula/imgbuild.rb) installs the Bash and Zsh completion files automatically.
+If Bash completion or Zsh’s `compinit` is enabled, no `imgbuild`-specific shell setup is needed.
+
+For other installations, add the line for your shell to its startup file:
+
+```bash
+# Bash (~/.bashrc)
+source <(imgbuild completion bash)
+```
+
+```zsh
+# Zsh (~/.zshrc), after compinit has run
+source <(imgbuild completion zsh)
+```
+
 
 ### Example Configuration (`imgbuild.json`)
 
