@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 	"github.com/klauspost/compress/zstd"
 	"github.com/lima-vm/go-qcow2reader"
 	"github.com/lima-vm/go-qcow2reader/convert"
@@ -42,43 +42,15 @@ func ExtractQCOW2(srcPath, dstPath string) error {
 		return fmt.Errorf("qcow2 %s not readable: %w", srcPath, err)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
-		return fmt.Errorf("create output dir: %w", err)
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(dstPath), ".imgbuild-qcow2-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
+	return fsutil.WriteAtomicFunc(dstPath, 0o644, func(tmp *os.File) error {
+		if sz := img.Size(); sz > 0 {
+			if err := tmp.Truncate(sz); err != nil {
+				return fmt.Errorf("truncate raw image to %d bytes: %w", sz, err)
+			}
 		}
-	}()
-
-	if sz := img.Size(); sz > 0 {
-		if err := tmp.Truncate(sz); err != nil {
-			_ = tmp.Close()
-			return fmt.Errorf("truncate raw image to %d bytes: %w", sz, err)
+		if err := convert.Convert(tmp, img, convert.Options{}); err != nil {
+			return fmt.Errorf("convert qcow2 %s: %w", srcPath, err)
 		}
-	}
-
-	if err := convert.Convert(tmp, img, convert.Options{}); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("convert qcow2 %s: %w", srcPath, err)
-	}
-
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dstPath); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+		return nil
+	})
 }

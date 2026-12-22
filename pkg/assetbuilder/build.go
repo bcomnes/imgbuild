@@ -500,67 +500,37 @@ func BuildQemuSystemBundle(ctx context.Context, opts BuildOptions) error {
 		return fmt.Errorf("%s not found in resolved Alpine packages", wantLoader)
 	}
 
-	if err := os.MkdirAll(opts.OutputDir, 0o755); err != nil {
-		return err
-	}
-
 	outPath := filepath.Join(opts.OutputDir, "qemu-system.tar.zst")
 	logf(opts.Log, "Writing compressed QEMU system bundle %s (%d entries)\n", outPath, len(entries))
 
-	tmp, err := os.CreateTemp(opts.OutputDir, ".qemu-system-*.tar.zst")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	zw, err := zstd.NewWriter(tmp, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
-	if err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	tw := tar.NewWriter(zw)
-	for _, e := range entries {
-		if err := tw.WriteHeader(&e.hdr); err != nil {
-			_ = tw.Close()
-			_ = zw.Close()
-			_ = tmp.Close()
+	if err := fsutil.WriteAtomicFunc(outPath, 0o644, func(f *os.File) error {
+		zw, err := zstd.NewWriter(f, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
+		if err != nil {
 			return err
 		}
-		if len(e.data) > 0 {
-			if _, err := tw.Write(e.data); err != nil {
+		tw := tar.NewWriter(zw)
+		for _, e := range entries {
+			if err := tw.WriteHeader(&e.hdr); err != nil {
 				_ = tw.Close()
 				_ = zw.Close()
-				_ = tmp.Close()
 				return err
 			}
+			if len(e.data) > 0 {
+				if _, err := tw.Write(e.data); err != nil {
+					_ = tw.Close()
+					_ = zw.Close()
+					return err
+				}
+			}
 		}
-	}
-	if err := tw.Close(); err != nil {
-		_ = zw.Close()
-		_ = tmp.Close()
+		if err := tw.Close(); err != nil {
+			_ = zw.Close()
+			return err
+		}
+		return zw.Close()
+	}); err != nil {
 		return err
 	}
-	if err := zw.Close(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, outPath); err != nil {
-		return err
-	}
-	cleanup = false
 
 	logf(opts.Log, "Built QEMU system bundle in %s\n", outPath)
 	return nil
@@ -687,44 +657,17 @@ func gzipBytes(data []byte) ([]byte, error) {
 }
 
 func writeCPIOFileGZ(cpio *CPIOBuilder, dst string) error {
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".initramfs-*.cpio.gz")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
+	return fsutil.WriteAtomicFunc(dst, 0o644, func(f *os.File) error {
+		gw, err := gzip.NewWriterLevel(f, gzip.BestCompression)
+		if err != nil {
+			return err
 		}
-	}()
-
-	gw, err := gzip.NewWriterLevel(tmp, gzip.BestCompression)
-	if err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := cpio.WriteTo(gw); err != nil {
-		_ = gw.Close()
-		_ = tmp.Close()
-		return err
-	}
-	if err := gw.Close(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dst); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+		if _, err := cpio.WriteTo(gw); err != nil {
+			_ = gw.Close()
+			return err
+		}
+		return gw.Close()
+	})
 }
 
 func writeGZFile(dst string, data []byte) error {

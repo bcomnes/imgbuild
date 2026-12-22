@@ -20,6 +20,16 @@ func WriteFileAtomic(dst string, data []byte, mode os.FileMode) error {
 // WriteReaderAtomic atomically streams r to dst via a temporary file in dst's
 // directory and renames it into place with permissions mode.
 func WriteReaderAtomic(dst string, r io.Reader, mode os.FileMode) error {
+	return WriteAtomicFunc(dst, mode, func(f *os.File) error {
+		_, err := io.Copy(f, r)
+		return err
+	})
+}
+
+// WriteAtomicFunc creates a temporary file in dst's directory, passes it to fn,
+// sets permissions mode, closes it, and atomically renames it to dst.
+// If fn or any file operation fails, the temporary file is removed and dst is untouched.
+func WriteAtomicFunc(dst string, mode os.FileMode, fn func(f *os.File) error) error {
 	dir := filepath.Dir(dst)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -36,7 +46,7 @@ func WriteReaderAtomic(dst string, r io.Reader, mode os.FileMode) error {
 		}
 	}()
 
-	if _, err := io.Copy(tmp, r); err != nil {
+	if err := fn(tmp); err != nil {
 		_ = tmp.Close()
 		return err
 	}

@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,6 +21,23 @@ func TestWriteFileAtomicAndFileNonEmpty(t *testing.T) {
 	got, err := os.ReadFile(dst)
 	if err != nil || string(got) != "hello" {
 		t.Fatalf("read = (%q, %v), want hello", got, err)
+	}
+
+	// Failing WriteAtomicFunc must leave dst unchanged and clean up temp files.
+	wantErr := errors.New("write aborted")
+	if err := WriteAtomicFunc(dst, 0o644, func(f *os.File) error {
+		_, _ = f.WriteString("partial")
+		return wantErr
+	}); !errors.Is(err, wantErr) {
+		t.Fatalf("WriteAtomicFunc error = %v, want %v", err, wantErr)
+	}
+	got, err = os.ReadFile(dst)
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("dst modified after failed WriteAtomicFunc: (%q, %v)", got, err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(dst))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected temp file cleanup, dir entries = %v (err=%v)", entries, err)
 	}
 }
 
