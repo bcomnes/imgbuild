@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -208,9 +209,7 @@ func LoadConfig(path string, opts LoadOptions) (*Config, error) {
 	cfg.BaseDir = filepath.Dir(absPath)
 
 	vars := make(map[string]string, len(cfg.Vars))
-	for k, v := range cfg.Vars {
-		vars[k] = v
-	}
+	maps.Copy(vars, cfg.Vars)
 
 	for _, vf := range opts.VarFiles {
 		vfData, err := os.ReadFile(vf)
@@ -221,14 +220,10 @@ func LoadConfig(path string, opts LoadOptions) (*Config, error) {
 		if err := json.Unmarshal(vfData, &overrides); err != nil {
 			return nil, fmt.Errorf("parse var-file %q: %w", vf, err)
 		}
-		for k, v := range overrides {
-			vars[k] = v
-		}
+		maps.Copy(vars, overrides)
 	}
 
-	for k, v := range opts.Vars {
-		vars[k] = v
-	}
+	maps.Copy(vars, opts.Vars)
 	cfg.Vars = vars
 
 	if err := expandConfig(&cfg, vars); err != nil {

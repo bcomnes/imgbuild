@@ -1,6 +1,7 @@
-// Package qemuassets manages embedded static QEMU user-mode binaries used on Linux
-// for offline cross-architecture image customization with automatic binfmt_misc registration.
+// Package qemuassets manages embedded QEMU binaries on Linux: static QEMU user-mode
+// binaries (qemu-*-static) for cross-architecture binfmt_misc execution, and Alpine
+// musl-bundled QEMU system runners (qemu-system-*) for rootless KVM microVMs.
 //
-// Build with -tags embedassets (via "make assets && make build") to embed compressed
-// static qemu-*-static binaries directly into the Linux binary.
+// Build with "go generate -tags embedassets ./... && go build -tags embedassets ."
+// (or "make assets && make build") to embed these bundles directly into the Linux binary.
 package qemuassets

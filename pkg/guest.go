@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
 const (
@@ -15,8 +18,8 @@ const (
 	guestSourceRoot = "/mnt/source"
 )
 
-// GuestJob is the serialized payload exchanged between the macOS host and the
-// ephemeral Linux microVM guest over VirtioFS.
+// GuestJob is the serialized payload exchanged between the host (over VirtioFS on macOS
+// or virtio-9p on Linux) and the ephemeral Linux microVM guest.
 type GuestJob struct {
 	// Config is the resolved build configuration with paths rewritten to guest mount locations.
 	Config *Config `json:"config"`
@@ -46,6 +49,14 @@ type GuestStatus struct {
 // rewrites their paths to /mnt/host/..., and writes job.json into stageDir.
 // When sourceArchiveName is non-empty (image.method="new"), GuestJob.SourceArchive is set to /mnt/source/<sourceArchiveName>.
 func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourceArchiveName ...string) (string, error) {
+	var srcName string
+	if len(sourceArchiveName) > 0 {
+		srcName = sourceArchiveName[0]
+	}
+	return stageGuestJob(cfg, stageDir, noQemu, growApplied, srcName, nil)
+}
+
+func stageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourceArchiveName string, color *bool) (string, error) {
 	if cfg == nil {
 		return "", errors.New("config is nil")
 	}
@@ -55,16 +66,6 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourc
 
 	guestCfg := cloneConfigForGuest(cfg)
 	guestCfg.BaseDir = guestMountRoot
-
-	// If the host did not grow an existing image, clear Expand flags so the guest does not
-	// needlessly run parted/resize2fs on an unchanged disk.
-	if guestCfg.Image.Method != "new" && !growApplied {
-		for i := range guestCfg.Image.Partitions {
-			guestCfg.Image.Partitions[i].Expand = false
-		}
-		guestCfg.Image.Size = ""
-		guestCfg.Image.SizeBytes = 0
-	}
 
 	for i := range guestCfg.Provision {
 		step := &guestCfg.Provision[i]
@@ -76,7 +77,7 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourc
 			src := ResolvePath(cfg.BaseDir, step.Source)
 			dstName := filepath.Base(src)
 			hostDst := filepath.Join(hostStepDir, dstName)
-			if err := copyPathRecursive(src, hostDst); err != nil {
+			if err := fsutil.CopyPathRecursive(src, hostDst); err != nil {
 				return "", fmt.Errorf("stage provision[%d] file %q: %w", i, src, err)
 			}
 			step.Source = filepath.ToSlash(filepath.Join(guestMountRoot, "files", stepDirName, dstName))
@@ -85,7 +86,7 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourc
 				src := ResolvePath(cfg.BaseDir, step.Script)
 				dstName := filepath.Base(src)
 				hostDst := filepath.Join(hostStepDir, dstName)
-				if err := copyPathRecursive(src, hostDst); err != nil {
+				if err := fsutil.CopyPathRecursive(src, hostDst); err != nil {
 					return "", fmt.Errorf("stage provision[%d] script %q: %w", i, src, err)
 				}
 				step.Script = filepath.ToSlash(filepath.Join(guestMountRoot, "files", stepDirName, dstName))
@@ -94,8 +95,8 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourc
 	}
 
 	var guestSource string
-	if len(sourceArchiveName) > 0 && sourceArchiveName[0] != "" {
-		guestSource = filepath.ToSlash(filepath.Join(guestSourceRoot, sourceArchiveName[0]))
+	if sourceArchiveName != "" {
+		guestSource = filepath.ToSlash(filepath.Join(guestSourceRoot, sourceArchiveName))
 	}
 
 	job := GuestJob{
@@ -104,6 +105,7 @@ func StageGuestJob(cfg *Config, stageDir string, noQemu, growApplied bool, sourc
 		NoQemu:        noQemu,
 		GrowApplied:   growApplied,
 		Term:          os.Getenv("TERM"),
+		Color:         color,
 		StatusFile:    "status.json",
 	}
 
@@ -153,18 +155,8 @@ func RunGuest(ctx context.Context, jobPath string, opts GuestOptions) error {
 		job.Config.BaseDir = filepath.Dir(jobPath)
 	}
 
-	if job.Term != "" {
-		_ = os.Setenv("TERM", job.Term)
-	}
-	if job.Color != nil {
-		if *job.Color {
-			_ = os.Setenv("FORCE_COLOR", "1")
-			_ = os.Unsetenv("NO_COLOR")
-		} else {
-			_ = os.Setenv("NO_COLOR", "1")
-			_ = os.Unsetenv("FORCE_COLOR")
-			_ = os.Unsetenv("CLICOLOR_FORCE")
-		}
+	if job.Term != "" && !hasEnvKey(job.Config.Chroot.Env, "TERM") {
+		job.Config.Chroot.Env = append(job.Config.Chroot.Env, "TERM="+job.Term)
 	}
 
 	device := opts.Device
@@ -173,12 +165,14 @@ func RunGuest(ctx context.Context, jobPath string, opts GuestOptions) error {
 	}
 
 	runErr := RunLinuxPipeline(ctx, job.Config, LinuxPipelineOptions{
-		DirectDevice:      device,
-		SourceArchivePath: job.SourceArchive,
-		NoQemu:            job.NoQemu,
-		Runner:            opts.Runner,
-		Stdout:            opts.Stdout,
-		Stderr:            opts.Stderr,
+		CustomizeInput: CustomizeInput{SourceArchivePath: job.SourceArchive},
+		DirectDevice:   device,
+		GrowApplied:    job.GrowApplied,
+		NoQemu:         job.NoQemu,
+		Color:          job.Color,
+		Runner:         opts.Runner,
+		Stdout:         opts.Stdout,
+		Stderr:         opts.Stderr,
 	})
 
 	status := GuestStatus{OK: runErr == nil}
@@ -195,45 +189,17 @@ func RunGuest(ctx context.Context, jobPath string, opts GuestOptions) error {
 	return runErr
 }
 
+func hasEnvKey(env []string, key string) bool {
+	return slices.ContainsFunc(env, func(entry string) bool {
+		k, _, _ := strings.Cut(entry, "=")
+		return k == key
+	})
+}
+
 func cloneConfigForGuest(cfg *Config) *Config {
 	data, _ := json.Marshal(cfg)
 	var out Config
 	_ = json.Unmarshal(data, &out)
 	out.Image.SizeBytes = cfg.Image.SizeBytes
 	return &out
-}
-
-func copyPathRecursive(src, dst string) error {
-	info, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return err
-		}
-		return copyFile(src, dst, info.Mode().Perm())
-	}
-
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		fi, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return copyFile(path, target, fi.Mode().Perm())
-	})
 }

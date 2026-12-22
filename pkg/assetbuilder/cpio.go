@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
+
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
 const (
@@ -41,7 +44,7 @@ func NewCPIOBuilder() *CPIOBuilder {
 
 // AddDir adds a directory entry (and all missing parent directories).
 func (b *CPIOBuilder) AddDir(name string, perm uint32) {
-	name = cleanCPIOName(name)
+	name = fsutil.CleanArchivePath(name)
 	if name == "" || name == "." {
 		return
 	}
@@ -54,7 +57,7 @@ func (b *CPIOBuilder) AddDir(name string, perm uint32) {
 
 // AddFile adds a regular file entry (creating missing parent directories automatically).
 func (b *CPIOBuilder) AddFile(name string, perm uint32, data []byte) {
-	name = cleanCPIOName(name)
+	name = fsutil.CleanArchivePath(name)
 	if name == "" || name == "." {
 		return
 	}
@@ -70,7 +73,7 @@ func (b *CPIOBuilder) AddFile(name string, perm uint32, data []byte) {
 
 // AddSymlink adds a symbolic link entry pointing to target.
 func (b *CPIOBuilder) AddSymlink(name, target string) {
-	name = cleanCPIOName(name)
+	name = fsutil.CleanArchivePath(name)
 	if name == "" || name == "." {
 		return
 	}
@@ -84,7 +87,7 @@ func (b *CPIOBuilder) AddSymlink(name, target string) {
 
 // Has reports whether an entry with name already exists in the builder.
 func (b *CPIOBuilder) Has(name string) bool {
-	_, ok := b.entries[cleanCPIOName(name)]
+	_, ok := b.entries[fsutil.CleanArchivePath(name)]
 	return ok
 }
 
@@ -101,21 +104,9 @@ func (b *CPIOBuilder) ensureParents(name string) {
 	}
 }
 
-func cleanCPIOName(name string) string {
-	name = strings.TrimSpace(name)
-	name = strings.TrimPrefix(name, "./")
-	name = strings.TrimPrefix(name, "/")
-	name = strings.TrimSuffix(name, "/")
-	return name
-}
-
 // WriteTo serializes all entries in deterministic lexicographical order followed by TRAILER!!!.
 func (b *CPIOBuilder) WriteTo(w io.Writer) (int64, error) {
-	names := make([]string, 0, len(b.entries))
-	for name := range b.entries {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(b.entries))
 
 	var total int64
 	var ino uint32 = 1

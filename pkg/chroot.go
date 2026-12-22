@@ -39,7 +39,7 @@ func ChrootMountArgs(m ChrootMount, target string) []string {
 // ParseProcMounts parses /proc/mounts content and returns a set of mounted target paths.
 func ParseProcMounts(content string) map[string]bool {
 	mounts := make(map[string]bool)
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
@@ -104,7 +104,7 @@ func UnmountChroot(ctx context.Context, runner CommandRunner, rootDir string, mo
 		}
 
 		var lastErr error
-		for attempt := 0; attempt < 3; attempt++ {
+		for attempt := range 3 {
 			logf(log, "Unmounting chroot fs %s\n", target)
 			if _, err := runner.Run(ctx, CmdSpec{Name: "umount", Args: []string{target}}); err != nil {
 				lastErr = err

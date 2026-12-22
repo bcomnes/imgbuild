@@ -1,6 +1,6 @@
-// Package vmassets manages the embedded Linux microVM kernel and initramfs bundle
-// used by the macOS Virtualization.framework backend.
+// Package vmassets manages the embedded Linux microVM kernel and initramfs
+// bundles used by the macOS and Linux VM backends.
 //
-// Build with -tags embedassets (via "make assets && make build") to embed the
-// prebuilt vmlinuz and initramfs.cpio.gz payloads directly into the darwin binary.
+// Build with "go generate -tags embedassets ./... && go build -tags embedassets ."
+// to embed the prebuilt VM assets directly into the host binary.
 package vmassets

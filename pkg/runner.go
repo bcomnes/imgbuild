@@ -5,7 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"time"
+
+	"github.com/bcomnes/imgbuild/pkg/termstyle"
 )
+
+const defaultCleanupTimeout = 30 * time.Second
 
 // Step represents a single build stage with an optional LIFO cleanup handler.
 type Step struct {
@@ -14,13 +20,18 @@ type Step struct {
 	// Run executes the step.
 	Run func(ctx context.Context) error
 	// Cleanup undoes side effects created by Run. It is invoked in LIFO order
-	// for every step whose Run was started (even if Run failed partially).
-	Cleanup func() error
+	// for every step whose Run was started (even if Run failed partially),
+	// receiving a bounded detached context so teardown completes even after cancellation.
+	Cleanup func(ctx context.Context) error
 }
 
 // RunSteps executes steps in order and always runs registered cleanups in reverse
 // (LIFO) order, regardless of whether all steps succeeded, failed, or were cancelled.
 func RunSteps(ctx context.Context, log io.Writer, steps []Step) error {
+	return runSteps(ctx, log, termstyle.Detect(log), steps)
+}
+
+func runSteps(ctx context.Context, log io.Writer, style termstyle.Styler, steps []Step) error {
 	var cleanups []Step
 	var runErr error
 
@@ -29,7 +40,7 @@ func RunSteps(ctx context.Context, log io.Writer, steps []Step) error {
 			runErr = ctx.Err()
 			break
 		}
-		logf(log, "%s\n", StyleStep(log, "==> "+step.Name))
+		logf(log, "%s\n", style.Step("==> "+step.Name))
 		if step.Cleanup != nil {
 			// Register cleanup before Run so partially-completed steps can still unwind.
 			cleanups = append(cleanups, step)
@@ -41,12 +52,15 @@ func RunSteps(ctx context.Context, log io.Writer, steps []Step) error {
 	}
 
 	var cleanupErrs []error
-	for i := len(cleanups) - 1; i >= 0; i-- {
-		step := cleanups[i]
-		logf(log, "%s\n", StyleCleanup(log, "==> Cleanup: "+step.Name))
-		if err := step.Cleanup(); err != nil {
-			logf(log, "%s\n", StyleWarn(log, fmt.Sprintf("warning: cleanup %q failed: %v", step.Name, err)))
-			cleanupErrs = append(cleanupErrs, fmt.Errorf("cleanup %q: %w", step.Name, err))
+	if len(cleanups) > 0 {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultCleanupTimeout)
+		defer cancel()
+		for _, step := range slices.Backward(cleanups) {
+			logf(log, "%s\n", style.Cleanup("==> Cleanup: "+step.Name))
+			if err := step.Cleanup(cleanupCtx); err != nil {
+				logf(log, "%s\n", style.Warn(fmt.Sprintf("warning: cleanup %q failed: %v", step.Name, err)))
+				cleanupErrs = append(cleanupErrs, fmt.Errorf("cleanup %q: %w", step.Name, err))
+			}
 		}
 	}
 

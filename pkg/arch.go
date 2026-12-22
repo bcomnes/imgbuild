@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
 // BinfmtEntry represents a parsed kernel /proc/sys/fs/binfmt_misc entry.
@@ -34,7 +36,7 @@ func (e BinfmtEntry) HasFixBinary() bool {
 // ParseBinfmtEntry parses the contents of a /proc/sys/fs/binfmt_misc/<name> file.
 func ParseBinfmtEntry(name, content string) BinfmtEntry {
 	entry := BinfmtEntry{Name: name}
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case line == "enabled":
@@ -94,7 +96,7 @@ func detectELFArch(path string) (string, error) {
 // stay confined to rootDir instead of pointing at the host OS.
 func resolveInRoot(rootDir, guestPath string) (string, error) {
 	cur := filepath.Clean("/" + guestPath)
-	for depth := 0; depth < 16; depth++ {
+	for range 16 {
 		hostPath := filepath.Join(rootDir, cur)
 		info, err := os.Lstat(hostPath)
 		if err != nil {
@@ -220,13 +222,22 @@ func matchesArchBinfmt(e BinfmtEntry, targetArch string) bool {
 // RegisterBinfmt writes a binfmt_misc registration spec to <binfmtDir>/register,
 // mounting the binfmt_misc filesystem automatically if needed on Linux hosts.
 func RegisterBinfmt(binfmtDir, targetArch, interpreterPath string) error {
+	return RegisterBinfmtContext(context.Background(), binfmtDir, targetArch, interpreterPath)
+}
+
+// RegisterBinfmtContext writes a binfmt_misc registration spec to <binfmtDir>/register,
+// honoring ctx if mounting binfmt_misc is required on Linux hosts.
+func RegisterBinfmtContext(ctx context.Context, binfmtDir, targetArch, interpreterPath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if binfmtDir == "" {
 		binfmtDir = "/proc/sys/fs/binfmt_misc"
 	}
 	registerPath := filepath.Join(binfmtDir, "register")
 	if binfmtDir == "/proc/sys/fs/binfmt_misc" {
 		if _, err := os.Stat(registerPath); os.IsNotExist(err) {
-			_ = exec.Command("mount", "-t", "binfmt_misc", "binfmt_misc", binfmtDir).Run()
+			_ = exec.CommandContext(ctx, "mount", "-t", "binfmt_misc", "binfmt_misc", binfmtDir).Run()
 		}
 	}
 	spec, err := BinfmtRegistrationSpec(targetArch, interpreterPath)
@@ -239,7 +250,9 @@ func RegisterBinfmt(binfmtDir, targetArch, interpreterPath string) error {
 	return nil
 }
 
-// EmulationProvider optionally supplies an embedded static QEMU binary for targetArch.
+// EmulationProvider resolves or materializes a static QEMU user-mode binary for targetArch
+// (such as "arm64", "arm", or "amd64") inside cacheDir, returning its host filesystem path.
+// It is consumed by SetupEmulation and LinuxBackend when no host qemu-*-static binary is installed.
 type EmulationProvider func(targetArch, cacheDir string) (string, error)
 
 // SetupEmulation inspects rootDir's architecture and ensures cross-arch execution works
@@ -251,6 +264,9 @@ func SetupEmulation(
 	provider EmulationProvider,
 	log io.Writer,
 ) (func() error, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if cfg.Disabled {
 		logf(log, "Emulation setup disabled; running chroot commands natively\n")
 		return nil, nil
@@ -295,7 +311,7 @@ func SetupEmulation(
 		qemuBin, err := provider(targetArch, cacheDir)
 		if err == nil && qemuBin != "" {
 			logf(log, "Registering embedded QEMU interpreter %s for %s with binfmt_misc (:F)\n", qemuBin, targetArch)
-			if err := RegisterBinfmt(binfmtDir, targetArch, qemuBin); err != nil {
+			if err := RegisterBinfmtContext(ctx, binfmtDir, targetArch, qemuBin); err != nil {
 				return nil, fmt.Errorf("auto-register binfmt_misc for %s: %w", targetArch, err)
 			}
 			return nil, nil
@@ -317,7 +333,7 @@ func copyQemuIntoRoot(rootDir, srcPath, dstRelPath string, log io.Writer) (func(
 		return nil, fmt.Errorf("create qemu destination dir: %w", err)
 	}
 	logf(log, "Copying QEMU binary %s -> %s\n", srcPath, dstPath)
-	if err := copyFile(srcPath, dstPath, 0o755); err != nil {
+	if err := fsutil.CopyFile(srcPath, dstPath, 0o755); err != nil {
 		return nil, fmt.Errorf("copy qemu binary: %w", err)
 	}
 	cleanup := func() error {

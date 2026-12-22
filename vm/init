@@ -7,6 +7,14 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Install BusyBox applet symlinks (/bin/mount, /bin/mkdir, /bin/sync, /bin/poweroff, etc.).
 /bin/busybox --install -s /bin
 
+cleanup_and_poweroff() {
+	sync || true
+	umount /mnt/source 2>/dev/null || true
+	umount /mnt/host 2>/dev/null || true
+	poweroff -f
+}
+trap cleanup_and_poweroff EXIT
+
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev
@@ -17,8 +25,8 @@ ln -sf /proc/self/fd/2 /dev/stderr
 mkdir -p /dev/pts /run /tmp /mnt/host /mnt/source /mnt/rosetta
 mount -t devpts devpts /dev/pts
 
-# Load VirtIO, filesystem, and binfmt_misc modules if built as modules.
-for mod in virtio_pci virtio_mmio virtio_blk virtio_net virtio_console virtiofs ext4 btrfs xfs vfat nls_cp437 nls_iso8859-1 binfmt_misc; do
+# Load VirtIO, 9p, filesystem, and binfmt_misc modules if built as modules.
+for mod in virtio_pci virtio_mmio virtio_blk virtio_net virtio_console virtio_rng virtiofs 9p 9pnet 9pnet_virtio ext4 btrfs xfs vfat nls_cp437 nls_iso8859-1 binfmt_misc; do
 	modprobe "$mod" 2>/dev/null || true
 done
 
@@ -50,16 +58,30 @@ if [ -x /usr/bin/qemu-arm-static ]; then
 	echo ':qemu-arm:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-arm-static:F' > /proc/sys/fs/binfmt_misc/register || true
 fi
 
-# Mount the VirtioFS staging share (and optional read-only source archive share) from the macOS host.
-mount -t virtiofs host /mnt/host
-mount -t virtiofs source /mnt/source 2>/dev/null || true
+# Determine host filesystem share transport from kernel cmdline (defaults to virtiofs for macOS).
+FS_TRANSPORT="virtiofs"
+for arg in $(cat /proc/cmdline); do
+	case "$arg" in
+		imgbuild.fs=*) FS_TRANSPORT="${arg#imgbuild.fs=}" ;;
+	esac
+done
+
+case "$FS_TRANSPORT" in
+	virtiofs)
+		mount -t virtiofs host /mnt/host
+		mount -t virtiofs source /mnt/source 2>/dev/null || true
+		;;
+	9p)
+		mount -t 9p -o trans=virtio,version=9p2000.L,msize=1048576 host /mnt/host
+		mount -t 9p -o trans=virtio,version=9p2000.L,msize=1048576,ro source /mnt/source 2>/dev/null || true
+		;;
+	*)
+		echo "unsupported imgbuild.fs transport: $FS_TRANSPORT" >&2
+		exit 1
+		;;
+esac
 
 # Run the imgbuild guest customization job against /dev/vda.
 STATUS=0
 /usr/local/bin/imgbuild --internal-guest -device /dev/vda /mnt/host/job.json || STATUS=$?
-
-sync
-umount /mnt/source 2>/dev/null || true
-umount /mnt/host || true
-poweroff -f
 exit "$STATUS"

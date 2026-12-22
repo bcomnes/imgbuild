@@ -1,4 +1,6 @@
-//go:build darwin && amd64 && embedassets
+//go:build (darwin || linux) && amd64 && embedassets
+
+//go:generate go run ../../vm/buildassets -target vm -arch amd64 -repo ../.. -out assets/amd64
 
 package vmassets
 

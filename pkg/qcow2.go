@@ -1,11 +1,12 @@
 package imgbuild
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 	"github.com/klauspost/compress/zstd"
 	"github.com/lima-vm/go-qcow2reader"
 	"github.com/lima-vm/go-qcow2reader/convert"
@@ -26,6 +27,15 @@ func init() {
 // ExtractQCOW2 converts a QCOW2 disk image at srcPath into a sparse raw disk image at dstPath
 // using github.com/lima-vm/go-qcow2reader.
 func ExtractQCOW2(srcPath, dstPath string) error {
+	return ExtractQCOW2Context(context.Background(), srcPath, dstPath)
+}
+
+// ExtractQCOW2Context converts a QCOW2 disk image at srcPath into a sparse raw disk image at dstPath,
+// aborting promptly if ctx is cancelled.
+func ExtractQCOW2Context(ctx context.Context, srcPath, dstPath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return fmt.Errorf("open qcow2 %s: %w", srcPath, err)
@@ -42,43 +52,32 @@ func ExtractQCOW2(srcPath, dstPath string) error {
 		return fmt.Errorf("qcow2 %s not readable: %w", srcPath, err)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
-		return fmt.Errorf("create output dir: %w", err)
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(dstPath), ".imgbuild-qcow2-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
+	return fsutil.WriteAtomicFunc(dstPath, 0o644, func(tmp *os.File) error {
+		if sz := img.Size(); sz > 0 {
+			if err := tmp.Truncate(sz); err != nil {
+				return fmt.Errorf("truncate raw image to %d bytes: %w", sz, err)
+			}
 		}
-	}()
-
-	if sz := img.Size(); sz > 0 {
-		if err := tmp.Truncate(sz); err != nil {
-			_ = tmp.Close()
-			return fmt.Errorf("truncate raw image to %d bytes: %w", sz, err)
+		dst := io.WriterAt(tmp)
+		if ctx != nil && ctx.Done() != nil {
+			dst = ctxWriterAt{ctx: ctx, w: tmp}
 		}
-	}
+		if err := convert.Convert(dst, img, convert.Options{}); err != nil {
+			return fmt.Errorf("convert qcow2 %s: %w", srcPath, err)
+		}
+		return nil
+	})
+}
 
-	if err := convert.Convert(tmp, img, convert.Options{}); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("convert qcow2 %s: %w", srcPath, err)
-	}
+type ctxWriterAt struct {
+	ctx context.Context
+	w   io.WriterAt
+}
 
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		return err
+// WriteAt implements io.WriterAt, checking ctx.Err() before writing to the underlying file.
+func (c ctxWriterAt) WriteAt(p []byte, off int64) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dstPath); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return c.w.WriteAt(p, off)
 }

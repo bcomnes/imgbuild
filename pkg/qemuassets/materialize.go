@@ -7,9 +7,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
+
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
 // BinaryName returns the standard static QEMU binary name for targetArch.
@@ -43,13 +43,8 @@ func Materialize(targetArch, cacheDir string, gzBytes []byte) (string, error) {
 
 	sum := sha256.Sum256(gzBytes)
 	hashPrefix := hex.EncodeToString(sum[:8])
-	dir := filepath.Join(cacheDir, "qemu", hashPrefix)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("create qemu cache dir: %w", err)
-	}
-
-	dst := filepath.Join(dir, binName)
-	if info, err := os.Stat(dst); err == nil && info.Size() > 0 {
+	dst := filepath.Join(cacheDir, "qemu", hashPrefix, binName)
+	if fsutil.FileNonEmpty(dst) {
 		return dst, nil
 	}
 
@@ -59,32 +54,8 @@ func Materialize(targetArch, cacheDir string, gzBytes []byte) (string, error) {
 	}
 	defer gr.Close()
 
-	tmp, err := os.CreateTemp(dir, ".qemu-*")
-	if err != nil {
-		return "", err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := io.Copy(tmp, gr); err != nil {
-		_ = tmp.Close()
+	if err := fsutil.WriteReaderAtomic(dst, gr, 0o755); err != nil {
 		return "", fmt.Errorf("extract %s: %w", binName, err)
 	}
-	if err := tmp.Chmod(0o755); err != nil {
-		_ = tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmpPath, dst); err != nil {
-		return "", err
-	}
-	cleanup = false
 	return dst, nil
 }

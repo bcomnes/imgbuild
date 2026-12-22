@@ -19,7 +19,7 @@ func TestRunStepsLIFOCleanupOnFailure(t *testing.T) {
 				order = append(order, "run1")
 				return nil
 			},
-			Cleanup: func() error {
+			Cleanup: func(ctx context.Context) error {
 				order = append(order, "clean1")
 				return nil
 			},
@@ -30,7 +30,7 @@ func TestRunStepsLIFOCleanupOnFailure(t *testing.T) {
 				order = append(order, "run2")
 				return errors.New("boom")
 			},
-			Cleanup: func() error {
+			Cleanup: func(ctx context.Context) error {
 				order = append(order, "clean2")
 				return nil
 			},
@@ -41,7 +41,7 @@ func TestRunStepsLIFOCleanupOnFailure(t *testing.T) {
 				order = append(order, "run3")
 				return nil
 			},
-			Cleanup: func() error {
+			Cleanup: func(ctx context.Context) error {
 				order = append(order, "clean3")
 				return nil
 			},
@@ -65,7 +65,7 @@ func TestRunStepsCleanupErrorStillRunsRemainingCleanups(t *testing.T) {
 		{
 			Name: "a",
 			Run:  func(ctx context.Context) error { return nil },
-			Cleanup: func() error {
+			Cleanup: func(ctx context.Context) error {
 				cleaned = append(cleaned, "a")
 				return nil
 			},
@@ -73,7 +73,7 @@ func TestRunStepsCleanupErrorStillRunsRemainingCleanups(t *testing.T) {
 		{
 			Name: "b",
 			Run:  func(ctx context.Context) error { return nil },
-			Cleanup: func() error {
+			Cleanup: func(ctx context.Context) error {
 				cleaned = append(cleaned, "b")
 				return errors.New("umount busy")
 			},
@@ -87,5 +87,32 @@ func TestRunStepsCleanupErrorStillRunsRemainingCleanups(t *testing.T) {
 	want := []string{"b", "a"}
 	if !reflect.DeepEqual(cleaned, want) {
 		t.Fatalf("cleanup order = %v, want %v", cleaned, want)
+	}
+}
+
+func TestRunStepsCleanupReceivesDetachedBoundedContextOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var cleanupSawLiveCtx bool
+	var cleanupHadDeadline bool
+
+	err := RunSteps(ctx, nil, []Step{
+		{
+			Name: "cancel-step",
+			Run: func(ctx context.Context) error {
+				cancel()
+				return ctx.Err()
+			},
+			Cleanup: func(cctx context.Context) error {
+				cleanupSawLiveCtx = cctx.Err() == nil
+				_, cleanupHadDeadline = cctx.Deadline()
+				return nil
+			},
+		},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunSteps error = %v, want context.Canceled", err)
+	}
+	if !cleanupSawLiveCtx || !cleanupHadDeadline {
+		t.Fatalf("cleanup context live=%v hasDeadline=%v, want both true", cleanupSawLiveCtx, cleanupHadDeadline)
 	}
 }

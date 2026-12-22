@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/bcomnes/imgbuild/pkg/fsutil"
 )
 
 // RunHostSetup executes pre-chroot host commands with $MOUNTPOINT and $IMAGE_PATH substituted.
@@ -114,7 +116,7 @@ func runFileProvision(step ProvisionStep, baseDir, rootDir string, log io.Writer
 			mode = modeOverride
 		}
 		logf(log, "Copying file %s -> %s\n", srcPath, step.Destination)
-		return copyFile(srcPath, dstPath, mode)
+		return fsutil.CopyFile(srcPath, dstPath, mode)
 	}
 
 	logf(log, "Copying directory %s -> %s\n", srcPath, step.Destination)
@@ -141,7 +143,7 @@ func runFileProvision(step ProvisionStep, baseDir, rootDir string, log io.Writer
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		return copyFile(path, target, mode)
+		return fsutil.CopyFile(path, target, mode)
 	})
 }
 

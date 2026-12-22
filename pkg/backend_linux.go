@@ -13,15 +13,26 @@ import (
 
 // LinuxBackend customizes disk images natively on Linux using losetup, mount, and chroot.
 type LinuxBackend struct {
-	// SkipRootCheck disables the root privilege check (used in unit tests).
-	SkipRootCheck bool
 	// EmulationProvider optionally supplies embedded static QEMU binaries.
 	EmulationProvider EmulationProvider
+
+	skipRootCheck bool
 }
 
 func defaultBackend() Backend {
 	return &LinuxBackend{
 		EmulationProvider: defaultLinuxEmulationProvider,
+	}
+}
+
+func resolvePlatformBackend(name string) (Backend, error) {
+	switch name {
+	case "", "native":
+		return defaultBackend(), nil
+	case "vm":
+		return &LinuxVMBackend{}, nil
+	default:
+		return nil, fmt.Errorf("unsupported backend %q on linux (supported: native, vm)", name)
 	}
 }
 
@@ -33,19 +44,31 @@ func defaultLinuxEmulationProvider(targetArch, cacheDir string) (string, error) 
 	return qemuassets.Materialize(targetArch, cacheDir, gz)
 }
 
-// Customize executes the Linux customization pipeline natively on imagePath.
-func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, imagePath string, opts BuildOptions) error {
-	if !b.SkipRootCheck && os.Geteuid() != 0 {
-		return errors.New("native Linux image customization requires root privileges (re-run with sudo)")
+// Preflight validates root privileges, VM-override compatibility, and required host tools
+// before downloading or modifying any disk image.
+func (b *LinuxBackend) Preflight(_ context.Context, cfg *Config, opts BuildOptions) error {
+	if opts.VMKernel != "" || opts.VMInitramfs != "" {
+		return errors.New("VM kernel and initramfs overrides cannot be used with the native Linux backend")
+	}
+	if !b.skipRootCheck && os.Geteuid() != 0 {
+		return errors.New("native Linux image customization requires root privileges (run as root or use the vm backend)")
+	}
+	runner := opts.Runner
+	if runner == nil {
+		runner = OSCommandRunner{}
+	}
+	return checkLinuxHostTools(runner, cfg)
+}
+
+// Customize executes the Linux customization pipeline natively on input.ImagePath.
+func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, input CustomizeInput, opts BuildOptions) error {
+	if err := b.Preflight(ctx, cfg, opts); err != nil {
+		return err
 	}
 
 	runner := opts.Runner
 	if runner == nil {
 		runner = OSCommandRunner{}
-	}
-
-	if err := checkLinuxHostTools(runner, cfg); err != nil {
-		return err
 	}
 
 	cacheDir, err := ResolveCacheDir(opts.CacheDir)
@@ -59,8 +82,7 @@ func (b *LinuxBackend) Customize(ctx context.Context, cfg *Config, imagePath str
 	}
 
 	return RunLinuxPipeline(ctx, cfg, LinuxPipelineOptions{
-		ImagePath:         imagePath,
-		SourceArchivePath: opts.SourceArchivePath,
+		CustomizeInput:    input,
 		CacheDir:          cacheDir,
 		NoQemu:            opts.NoQemu,
 		EmulationProvider: provider,
