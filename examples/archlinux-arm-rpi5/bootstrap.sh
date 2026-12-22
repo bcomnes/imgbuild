@@ -14,16 +14,16 @@ set -u
 
 pacman-key --init
 pacman-key --populate archlinuxarm
-pacman -Syyu --noconfirm --needed --disable-sandbox
-gpgconf --kill all
 
-# Switch to the Raspberry Pi 5 16k kernel and official bootloader/firmware.
-pacman -R linux-aarch64 uboot-raspberrypi --noconfirm
-pacman -S --noconfirm --needed --disable-sandbox \
+# Remove the generic aarch64 kernel and U-Boot before upgrading so pacman does not
+# waste /boot space upgrading packages we are replacing with the RPi 5 16k kernel.
+pacman -R --noconfirm linux-aarch64 uboot-raspberrypi
+pacman -Syyu --noconfirm --needed --disable-sandbox \
   linux-rpi-16k \
   raspberrypi-bootloader \
   firmware-raspberrypi \
   sudo
+gpgconf --kill all
 
 echo "${hostname}" > /etc/hostname
 

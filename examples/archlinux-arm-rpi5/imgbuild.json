@@ -23,17 +23,18 @@
       {
         "index": 1,
         "name": "boot",
-        "type": "b",
+        "type": "c",
         "start_sector": 2048,
-        "size": "256M",
+        "size": "512M",
         "filesystem": "vfat",
+        "filesystem_options": ["-F", "32"],
         "mountpoint": "/boot"
       },
       {
         "index": 2,
         "name": "root",
         "type": "83",
-        "start_sector": 526336,
+        "start_sector": 1050624,
         "size": "0",
         "filesystem": "ext4",
         "mountpoint": "/"
