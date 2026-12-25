@@ -2,8 +2,8 @@ github.com/Code-Hex/go-infinity-channel v1.0.0 h1:M8BWlfDOxq9or9yvF9+YkceoTkDI1p
 github.com/Code-Hex/go-infinity-channel v1.0.0/go.mod h1:5yUVg/Fqao9dAjcpzoQ33WwfdMWmISOrQloDRn3bsvY=
 github.com/Code-Hex/vz/v3 v3.8.0 h1:wgOH3VY0le5fP3VPQFBf6wls8jSqzK5Haq/qIoO6pb4=
 github.com/Code-Hex/vz/v3 v3.8.0/go.mod h1:eO4cMfeE9agtnGsC+zrcLFcPDBf1RlPbUcJJF0MIq9w=
-github.com/bcomnes/goversion/v2 v2.8.0 h1:minAhLLyOo+NTl8Od7QB1ZM58vBdRL/hnI27gfQgGNc=
-github.com/bcomnes/goversion/v2 v2.8.0/go.mod h1:cH4aCi4mvmLRxpxCuFyBXpwYkEI8hZ7NuMiywdBu+F4=
+github.com/bcomnes/goversion/v2 v2.9.0 h1:GYrHUmaKM94x4QSloY0U2JTTIyShkredl7dbCsC+Ls8=
+github.com/bcomnes/goversion/v2 v2.9.0/go.mod h1:cH4aCi4mvmLRxpxCuFyBXpwYkEI8hZ7NuMiywdBu+F4=
 github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxKI=
 github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/klauspost/compress v1.21.0 h1:sGk6j2IOVftytfzKQhHFlCqk29knNsn5S4tp4k0vNGw=
